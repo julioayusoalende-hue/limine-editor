@@ -15,15 +15,20 @@ Usa **Buscar en el sistema** para seleccionar un archivo en las ubicaciones
 habituales o **Abrir** para elegirlo manualmente. El editor propone ubicaciones
 y el usuario identifica el archivo activo. Al guardar se muestra un diff y, si
 se reemplaza un archivo, se crea una copia `limine.conf.<fecha UTC>.bak` en la
-misma carpeta. El guardado rechaza archivos que hayan cambiado desde su apertura.
-Con el paquete instalado, la aplicación puede solicitar autorización mediante
-Polkit para leer o guardar un `limine.conf` protegido.
+misma carpeta; se conservan las 5 copias más recientes. El guardado rechaza
+archivos que hayan cambiado desde su apertura. Con el paquete instalado, la
+aplicación puede solicitar autorización mediante Polkit para leer o guardar un
+`limine.conf` protegido, con la acción propia `es.limine.editor.manage`.
 
 La validación cubre la estructura del menú y los formatos de los campos
-guiados. Las rutas de Limine deben referirse a archivos accesibles durante el
-arranque. Si la distribución genera `limine.conf`, sus herramientas pueden
-sobrescribir los cambios. Si hay un hash de configuración inscrito, sigue el
-procedimiento de la distribución para actualizarlo antes de reiniciar.
+guiados. Antes de guardar, la aplicación avisa si `default_entry` no apunta a
+una entrada real (o apunta a un directorio, lo que desactiva el arranque
+automático) y si un archivo referenciado —kernel, initramfs o fondo— no está
+en la partición de arranque. Las rutas de Limine deben referirse a archivos
+accesibles durante el arranque. Si la distribución genera `limine.conf`, sus
+herramientas pueden sobrescribir los cambios. Si hay un hash de configuración
+inscrito, sigue el procedimiento de la distribución para actualizarlo antes de
+reiniciar.
 El formato antiguo `limine.cfg` queda fuera del alcance de esta versión.
 
 ## Arch Linux y distribuciones derivadas

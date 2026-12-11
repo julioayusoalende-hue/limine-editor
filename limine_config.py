@@ -1,6 +1,7 @@
 """Lossless line-based editing of modern Limine configuration files."""
 
 from dataclasses import dataclass
+from pathlib import Path
 import re
 
 HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
@@ -117,3 +118,115 @@ class Config:
         if "\x00" in str(self):
             errors.append("La configuración contiene caracteres nulos.")
         return errors
+
+    def warnings(self, boot_root=None):
+        """Non-blocking warnings: default_entry and boot files.
+
+        These never block a save: the file may belong to another machine or
+        the boot partition may not be mounted. ``boot_root`` is the local
+        directory that stands for the boot drive (the mount point of the
+        EFI system partition, or the directory holding the configuration).
+        """
+        found = []
+        entries = self.entries()
+        for value in self.values(("default_entry",)):
+            found.extend(self._default_entry_warnings(value, entries))
+        if boot_root is not None:
+            root = Path(boot_root)
+            for _, match in self.options(
+                ("path", "initrd_path", "module_path", "wallpaper",
+                 "term_font", "global_dtb", "dtb_path")
+            ):
+                value = match[4].strip()
+                target = self._boot_path(value, root)
+                if target is not None and not target.exists():
+                    found.append(f"{match[2]}: «{value}» no se encontró en la partición de arranque.")
+        return found
+
+    @staticmethod
+    def _boot_path(value, root):
+        """Resolve a Limine path against the local boot drive root.
+
+        Only ``boot():`` and bare paths can be resolved locally; other drive
+        specifiers (guid(...):, hd...:) refer to drives this machine may not
+        have mounted, so they are skipped.
+        """
+        text = value.strip()
+        if text.lower().startswith("boot():"):
+            text = text[len("boot():"):]
+        elif not text.startswith("/"):
+            return None
+        relative = text.lstrip("/")
+        if not relative:
+            return None
+        return Path(root) / relative
+
+    @staticmethod
+    def _split_entry_path(text):
+        parts, current, escaped = [], [], False
+        for char in text:
+            if escaped:
+                current.append(char)
+                escaped = False
+            elif char == "\\":
+                current.append(char)
+                escaped = True
+            elif char == "/":
+                parts.append("".join(current))
+                current = []
+            else:
+                current.append(char)
+        parts.append("".join(current))
+        return [part for part in parts if part]
+
+    @staticmethod
+    def _split_duplicate(component):
+        """Split a trailing #N duplicate marker (N selects the (N+1)th match)."""
+        for index in range(len(component) - 1, -1, -1):
+            if component[index] == "#" and (index == 0 or component[index - 1] != "\\"):
+                suffix = component[index + 1:]
+                if suffix.isdigit():
+                    return component[:index], int(suffix)
+        return component, 0
+
+    def _resolve_entry_path(self, text, entries):
+        parts = self._split_entry_path(text)
+        if not parts:
+            return None
+        candidates = [entry for entry in entries if entry.depth == 1]
+        matched = None
+        for part in parts:
+            base, number = self._split_duplicate(part)
+            matches = [entry for entry in candidates if entry.title == base]
+            if number >= len(matches):
+                return None
+            matched = matches[number]
+            position = entries.index(matched)
+            candidates = []
+            for item in entries[position + 1:]:
+                if item.depth <= matched.depth:
+                    break
+                if item.depth == matched.depth + 1:
+                    candidates.append(item)
+        return matched
+
+    def _default_entry_warnings(self, value, entries):
+        found = []
+        text = value.strip()
+        if not text:
+            return found
+        if text.isdigit():
+            if int(text) < 1 or int(text) > len(entries):
+                found.append(f"default_entry: «{value}» no corresponde a ninguna entrada.")
+            return found
+        matched = self._resolve_entry_path(text, entries)
+        if matched is None:
+            found.append(f"default_entry: no existe la entrada «{value}».")
+        else:
+            position = entries.index(matched)
+            directory = (position + 1 < len(entries)
+                         and entries[position + 1].depth > matched.depth)
+            if directory:
+                found.append(f"default_entry: «{value}» es un directorio y desactiva "
+                             "el arranque automático.")
+        return found

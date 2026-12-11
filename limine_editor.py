@@ -71,8 +71,10 @@ def preferred_files():
 def elevated(operation, path, request=None):
     if not HELPER.is_file():
         raise ValueError("Instala el paquete de Limine Editor para editar archivos protegidos.")
+    # storage.py carries a #!/usr/bin/python3 -I shebang, so pkexec runs it
+    # directly and matches the es.limine.editor.manage Polkit action.
     result = subprocess.run(
-        ["/usr/bin/pkexec", "/usr/bin/python3", "-I", str(HELPER), operation, str(path)],
+        ["/usr/bin/pkexec", str(HELPER), operation, str(path)],
         input=json.dumps(request), encoding="utf-8", capture_output=True, check=False,
     )
     if not result.stdout:
@@ -396,6 +398,25 @@ class Window(W.QMainWindow):
         except (OSError, ValueError) as error:
             self.error(error)
 
+    def boot_root(self, path=None):
+        """Local directory standing for the boot drive of ``path``.
+
+        The EFI system partition holds the configuration under EFI/, so the
+        boot drive root is the part before that directory; otherwise the
+        configuration's own directory is the boot drive root.
+        """
+        target = Path(path) if path is not None else self.path
+        if target is None:
+            return None
+        parts = target.parts
+        for index, part in enumerate(parts):
+            if part.lower() == "efi":
+                return Path(*parts[:index])
+        return target.parent
+
+    def config_warnings(self, path=None):
+        return self.config.warnings(self.boot_root(path))
+
     def check(self, notify=True):
         errors = self.config.validate()
         validators = {
@@ -418,12 +439,16 @@ class Window(W.QMainWindow):
         if errors:
             self.error("\n".join(errors[:12]))
             return False
+        warnings = self.config_warnings()
         if notify:
-            W.QMessageBox.information(self, "Validación básica",
-                "La configuración pasó la revisión básica. Comprueba las rutas y los parámetros de tu equipo.")
+            message = ("La configuración pasó la revisión básica. Comprueba las rutas "
+                       "y los parámetros de tu equipo.")
+            if warnings:
+                message += "\n\nAvisos:\n" + "\n".join(f"• {item}" for item in warnings[:12])
+            W.QMessageBox.information(self, "Validación básica", message)
         return True
 
-    def review(self, path, before, after):
+    def review(self, path, before, after, warnings=()):
         dialog = W.QDialog(self)
         dialog.setWindowTitle("Revisar cambios")
         dialog.resize(820, 500)
@@ -436,6 +461,10 @@ class Window(W.QMainWindow):
                         "mediante el procedimiento de tu distribución.")
         note.setWordWrap(True)
         layout.addWidget(note)
+        if warnings:
+            warn = W.QLabel("Avisos:\n" + "\n".join(f"• {item}" for item in warnings))
+            warn.setWordWrap(True)
+            layout.addWidget(warn)
         editor = text_editor(read_only=True)
         changes = difflib.unified_diff((before or "").splitlines(), after.splitlines(),
                                       "En disco", "Propuesta", lineterm="")
@@ -472,7 +501,7 @@ class Window(W.QMainWindow):
             if before == after:
                 self.status.setText("El archivo ya contiene esta configuración.")
                 return
-            if not self.review(path, before, after):
+            if not self.review(path, before, after, self.config_warnings(path)):
                 return
             expected = digest(before.encode("utf-8")) if before is not None else None
             try:

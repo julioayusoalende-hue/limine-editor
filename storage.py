@@ -1,3 +1,4 @@
+#!/usr/bin/python3 -I
 """Atomic writes with a backup and optimistic conflict detection."""
 
 from contextlib import contextmanager, suppress
@@ -13,6 +14,7 @@ import sys
 import tempfile
 
 LIMIT = 16 * 1024 * 1024
+MAX_BACKUPS = 5
 
 
 def digest(data):
@@ -63,6 +65,22 @@ def staged(path, data, metadata):
             os.unlink(filename)
 
 
+def prune_backups(path):
+    """Keep only the newest MAX_BACKUPS timestamped backups (best effort).
+
+    Backup names carry a fixed-width UTC timestamp, so sorting by name is
+    chronological. Pruning never breaks a save: on the EFI system partition
+    a removal can fail (read-only media, odd permissions) and the save must
+    still succeed.
+    """
+    try:
+        backups = sorted(path.parent.glob(f"{path.name}.*.bak"))
+        for stale in backups[:-MAX_BACKUPS]:
+            stale.unlink()
+    except OSError:
+        pass
+
+
 def store(path, source, expected):
     data = source.encode("utf-8")
     if len(data) > LIMIT:
@@ -98,6 +116,7 @@ def store_locked(path, data, expected, directory):
             if os.path.lexists(path):
                 raise ValueError("Ya existe un archivo en esa ubicación.")
             os.replace(pending, path)
+        prune_backups(path)
         try:
             os.fsync(directory)
         except OSError as error:
