@@ -8,6 +8,17 @@ HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
 OPTION = re.compile(r"^([ \t]*)([\w]+)([ \t]*:[ \t]*)(.*)$")
 
 
+def helper_path(reference=__file__):
+    """Path of the privileged helper (storage.py).
+
+    The helper sits next to the GUI script in every layout (installed
+    package, repository checkout and AppImage bundle), so prefer the copy
+    next to ``reference`` and fall back to the installed location.
+    """
+    bundled = Path(reference).resolve().parent / "storage.py"
+    return bundled if bundled.is_file() else Path("/usr/share/limine-editor/storage.py")
+
+
 @dataclass(frozen=True)
 class Entry:
     start: int

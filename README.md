@@ -68,19 +68,47 @@ python3 limine_editor.py
 python3 limine_editor.py /ruta/a/limine.conf
 ```
 
+## AppImage (portátil)
+
+Descarga el archivo `limine-editor-…-x86_64.AppImage`, `SHA256SUMS` y
+`SHA256SUMS.sig` de [Releases](../../releases). En el directorio de descarga,
+comprueba la firma y el archivo y ejecútalo:
+
+```sh
+gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
+gpg --verify SHA256SUMS.sig SHA256SUMS
+sha256sum -c SHA256SUMS
+chmod +x ./limine-editor-0.1.2-x86_64.AppImage
+./limine-editor-0.1.2-x86_64.AppImage
+```
+
+La AppImage lleva Python, PyQt5 y Qt dentro, así que funciona en la mayoría
+de distribuciones de escritorio x86_64 sin instalar nada. Necesita FUSE para
+montarse; sin FUSE, extráela con
+`./limine-editor-…-x86_64.AppImage --appimage-extract` y ejecuta
+`squashfs-root/AppRun`. Para editar una configuración protegida usa el
+diálogo genérico de Polkit: la acción propia (`es.limine.editor.manage`)
+solo se aplica al paquete instalado. El paquete nativo sigue siendo la forma
+recomendada de instalar la aplicación, especialmente en AyusOS Rolling.
+
 ## Empaquetado
 
 Ejecuta `./packaging/build.sh deb`, `./packaging/build.sh rpm` o
 `./packaging/build.sh arch`. El script genera los paquetes en `dist/`.
 La construcción DEB usa `ar`, GNU tar y xz. La receta RPM usa `rpmbuild`
-y dependencias de Fedora. La receta Arch usa `makepkg` como usuario normal.
+y dependencias de Fedora. La receta Arch usa `makepkg` como usuario normal. La AppImage se construye
+con `./packaging/build-appimage.sh`, que necesita Python 3 con PyQt5,
+`qmake` (Qt 5), `linuxdeploy` y `linuxdeploy-plugin-qt`. Para la máxima
+compatibilidad se construye sobre una base antigua (Ubuntu 22.04): la
+AppImage usa la glibc del sistema donde se ejecuta.
 
 Para incluir la aplicación por defecto en AyusOS Rolling, incorpora
 `limine-editor` al repositorio de AyusOS mediante su canal habitual de firma y
 añade el nombre del paquete a la lista de paquetes del perfil de la ISO.
 
 Una etiqueta como `v0.1.2` que coincida con la versión de `packaging/PKGBUILD`
-activa la publicación del paquete Arch y su suma SHA-256 en GitHub Releases.
+activa la publicación del paquete Arch y de la AppImage, con su suma SHA-256
+firmada, en GitHub Releases.
 
 Distribución bajo GPL-3.0-or-later. La sintaxis de referencia se describe en
 [Limine CONFIG.md](https://github.com/Limine-Bootloader/Limine/blob/v12.x/CONFIG.md).

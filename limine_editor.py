@@ -11,11 +11,11 @@ import sys
 
 from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
-from limine_config import Config
+from limine_config import Config, helper_path
 from storage import digest, read, store
 
 BASE = Path(__file__).resolve().parent
-HELPER = Path("/usr/share/limine-editor/storage.py")
+HELPER = helper_path(__file__)
 DEMO = """# Ejemplo de configuración de Limine
 timeout: 5
 interface_branding: Limine
@@ -528,8 +528,10 @@ def main():
     app.setApplicationName("Limine Editor")
     app.setDesktopFileName("limine-editor")
     local_icon = BASE / "assets/limine-editor.png"
+    bundled_icon = BASE.parent / "icons/hicolor/128x128/apps/limine-editor.png"
     icon = G.QIcon(str(local_icon) if local_icon.is_file() else
-                  "/usr/share/icons/hicolor/128x128/apps/limine-editor.png")
+                   str(bundled_icon) if bundled_icon.is_file() else
+                   "/usr/share/icons/hicolor/128x128/apps/limine-editor.png")
     app.setWindowIcon(icon)
     window = Window()
     window.show()
