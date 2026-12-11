@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Limine Editor</vendor>
+  <vendor_url>https://github.com/julioayusoalende-hue/limine-editor</vendor_url>
+  <action id="es.limine.editor.manage">
+    <description>Manage the Limine boot menu configuration</description>
+    <description xml:lang="es">Gestionar la configuración del menú de arranque de Limine</description>
+    <message>Authentication is required to read or save the Limine boot menu configuration.</message>
+    <message xml:lang="es">Se requiere autenticación para leer o guardar la configuración del menú de arranque de Limine.</message>
+    <icon_name>limine-editor</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <!-- pkexec matches this action by the program path (see polkit pkexec.c,
+         find_action_for_path); the helper is invoked with no fixed argv1,
+         so only the path is annotated. Without a match pkexec falls back
+         to the generic org.freedesktop.policykit.exec action. -->
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/share/limine-editor/storage.py</annotate>
+  </action>
+</policyconfig>
