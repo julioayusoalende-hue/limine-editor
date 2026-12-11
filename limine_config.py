@@ -13,6 +13,24 @@ HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
 OPTION = re.compile(r"^([ \t]*)([\w]+)([ \t]*:[ \t]*)(.*)$")
 
 
+def parse_color(value):
+    """Parse a Limine RRGGBB (or TTRRGGBB) colour into (red, green, blue, alpha).
+
+    Returns None when the value is not a valid hex colour. In the 8-digit
+    form the leading byte is transparency (00 opaque, FF fully transparent),
+    so alpha is 255 minus that byte.
+    """
+    text = (value or "").strip().lstrip("#")
+    hexdigits = "0123456789abcdefABCDEF"
+    if len(text) in (6, 8) and all(char in hexdigits for char in text):
+        if len(text) == 6:
+            return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16), 255)
+        transparency = int(text[0:2], 16)
+        return (int(text[2:4], 16), int(text[4:6], 16), int(text[6:8], 16),
+                255 - transparency)
+    return None
+
+
 def helper_path(reference=__file__):
     """Path of the privileged helper (storage.py).
 
@@ -51,6 +69,26 @@ class Config:
                   depth, title)
             for i, (start, depth, title) in enumerate(headers)
         ]
+
+    def default_entry_index(self, entries=None):
+        """Index (0-based) of the default entry in the flat entry list, or None.
+
+        ``default_entry`` accepts a 1-based index into that list, or a path
+        resolved through the entry tree. A directory resolves too (it
+        disables autoboot) but is still the highlighted entry.
+        """
+        entries = self.entries() if entries is None else entries
+        values = self.values(("default_entry",))
+        if not values:
+            return None
+        text = values[0].strip()
+        if not text:
+            return None
+        if text.isdigit():
+            index = int(text) - 1
+            return index if 0 <= index < len(entries) else None
+        matched = self._resolve_entry_path(text, entries)
+        return entries.index(matched) if matched is not None else None
 
     def options(self, keys, start=0, end=None):
         for index in range(start, len(self.lines) if end is None else end):

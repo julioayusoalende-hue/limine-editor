@@ -5,6 +5,8 @@ interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
 de AyusOS Rolling.
 
 - **Apariencia** permite editar el título, sus colores, los fondos y la resolución.
+  El botón **Vista previa** abre una ventana que muestra cómo quedaría el menú
+  con los valores actuales y se actualiza en vivo mientras se edita, sin reiniciar.
 - **Comportamiento** reúne la espera, la entrada predeterminada y el editor de Limine.
 - **Entradas** muestra las entradas y sus submenús como árbol. Permite añadir
   entradas de primer nivel, editar bloques y mover o eliminar ramas completas.

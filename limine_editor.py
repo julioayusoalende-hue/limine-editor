@@ -11,7 +11,7 @@ import sys
 
 from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
-from limine_config import Config, __version__, helper_path
+from limine_config import Config, __version__, helper_path, parse_color
 from storage import digest, read, store
 
 BASE = Path(__file__).resolve().parent
@@ -93,6 +93,145 @@ def text_editor(read_only=False):
     return editor
 
 
+class PreviewWidget(W.QWidget):
+    """Draws the Limine boot menu as the current settings would render it.
+
+    It reads the live values from the window's config on every repaint, so
+    it follows the user's edits without any explicit refresh step.
+    """
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.setMinimumSize(560, 360)
+
+    def sizeHint(self):
+        # Keep the aspect ratio of the configured resolution when there is one.
+        ratio = self._resolution_ratio()
+        width = 800
+        return C.QSize(width, round(width / ratio) if ratio else 500)
+
+    def _resolution_ratio(self):
+        values = self.window.config.values(("interface_resolution",))
+        if values:
+            match = re.fullmatch(r"(\d+)x(\d+)", values[0].strip())
+            if match and int(match[2]):
+                return int(match[1]) / int(match[2])
+        return None
+
+    def _appearance(self):
+        config = self.window.config
+
+        def value(keys, default=""):
+            values = config.values(keys)
+            return values[0] if values else default
+
+        branding = value(("interface_branding",), "Limine") or "Limine"
+        branding_color = parse_color(value(("interface_branding_color",))) or (255, 255, 255, 255)
+        foreground = parse_color(value(("term_foreground",))) or (255, 255, 255, 255)
+        background = parse_color(value(("term_background",))) or (0, 0, 0, 255)
+        wallpaper = value(("wallpaper",))
+        style = value(("wallpaper_style",), "stretched").strip().lower() or "stretched"
+        return branding, branding_color, foreground, background, wallpaper, style
+
+    def _wallpaper_pixmap(self, wallpaper):
+        """The wallpaper image, or (None, value) when it cannot be loaded.
+
+        Returns (None, None) when no wallpaper is configured, so the caller
+        can tell a missing file from an empty field.
+        """
+        if not wallpaper:
+            return None, None
+        root = self.window.boot_root()
+        target = Config._boot_path(wallpaper, root) if root is not None else None
+        if target is None or not target.is_file():
+            return None, wallpaper
+        pixmap = G.QPixmap(str(target))
+        return (pixmap, None) if not pixmap.isNull() else (None, wallpaper)
+
+    def paintEvent(self, event):
+        branding, branding_color, foreground, background, wallpaper, style = self._appearance()
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        width, height = self.width(), self.height()
+        # Background colour first (over black, so a transparent colour stays dark).
+        painter.fillRect(self.rect(), G.QColor(0, 0, 0))
+        painter.fillRect(self.rect(), G.QColor(*background))
+        pixmap, missing = self._wallpaper_pixmap(wallpaper)
+        if pixmap is not None:
+            if style == "tiled":
+                painter.drawTiledPixmap(self.rect(), pixmap)
+            elif style == "centered":
+                x = (width - pixmap.width()) // 2
+                y = (height - pixmap.height()) // 2
+                painter.drawPixmap(x, y, pixmap)
+            else:  # stretched (and anything unknown): fill the whole preview.
+                painter.drawPixmap(self.rect(), pixmap)
+        # Title.
+        font = painter.font()
+        font.setBold(True)
+        font.setPixelSize(max(18, height // 16))
+        painter.setFont(font)
+        painter.setPen(G.QColor(*branding_color))
+        painter.drawText(C.QRect(0, height // 10, width, height // 8),
+                         C.Qt.AlignCenter, branding)
+        # Entries, as a block centred on the screen, submenus indented.
+        entries = self.window.config.entries()
+        default = self.window.config.default_entry_index(entries)
+        font.setBold(False)
+        font.setPixelSize(max(13, height // 28))
+        painter.setFont(font)
+        metrics = G.QFontMetrics(font)
+        indent = metrics.horizontalAdvance("    ")
+        widths = [metrics.horizontalAdvance(entry.title) + (entry.depth - 1) * indent
+                  for entry in entries]
+        block_width = max(widths) if widths else 0
+        x0 = (width - block_width) // 2
+        line_height = metrics.height() + 8
+        y = (height - line_height * len(entries)) // 2 + metrics.ascent()
+        for index, entry in enumerate(entries):
+            if index == default:
+                bar = C.QRect(x0 - 8, y - metrics.ascent() - 4, block_width + 16, line_height)
+                painter.fillRect(bar, G.QColor(0x23, 0x5D, 0x59))
+            painter.setPen(G.QColor(*foreground))
+            painter.drawText(x0 + (entry.depth - 1) * indent, y, entry.title)
+            y += line_height
+        # Note when the wallpaper could not be loaded.
+        if missing is not None:
+            painter.setPen(G.QColor(0x9A, 0xB6, 0xB5))
+            small = painter.font()
+            small.setPixelSize(max(11, height // 40))
+            painter.setFont(small)
+            painter.drawText(C.QRect(12, height - 30, width - 24, 20),
+                             C.Qt.AlignLeft | C.Qt.AlignVCenter,
+                             f"Fondo no disponible: «{missing}» "
+                             "(no se encontró en la partición de arranque).")
+
+
+class PreviewDialog(W.QDialog):
+    """Non-modal preview of the boot menu; follows the user's edits live."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setWindowTitle("Vista previa del menú de arranque")
+        self.setAttribute(C.Qt.WA_DeleteOnClose)
+        layout = W.QVBoxLayout(self)
+        self.preview = PreviewWidget(window)
+        layout.addWidget(self.preview, 1)
+        note = W.QLabel("Vista previa: muestra cómo quedaría el menú con los valores actuales.")
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        buttons.button(W.QDialogButtonBox.Close).setText("Cerrar")
+        buttons.rejected.connect(self.close)
+        layout.addWidget(buttons)
+        self.resize(800, 540)
+
+    def refresh(self):
+        self.preview.update()
+
+
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -104,6 +243,7 @@ class Window(W.QMainWindow):
         self.original = None
         self.config = Config("")
         self.refreshing = False
+        self.preview_dialog = None
 
         body = W.QWidget()
         layout = W.QVBoxLayout(body)
@@ -182,6 +322,9 @@ class Window(W.QMainWindow):
             title.setBuddy(field)
             form.addRow(title, row)
         if label == "Apariencia":
+            preview_button = W.QPushButton("Vista previa…")
+            preview_button.clicked.connect(self.show_preview)
+            form.addRow(preview_button)
             note = W.QLabel("Las rutas de los fondos deben ser accesibles para Limine al arrancar.")
             note.setObjectName("muted")
             form.addRow(note)
@@ -296,6 +439,18 @@ class Window(W.QMainWindow):
             else:
                 self.status.setText("La entrada ya está en el extremo de su grupo.")
 
+    def show_preview(self):
+        if self.preview_dialog is None:
+            self.preview_dialog = PreviewDialog(self)
+            self.preview_dialog.destroyed.connect(self._preview_closed)
+        self.preview_dialog.show()
+        self.preview_dialog.raise_()
+        self.preview_dialog.activateWindow()
+        self.preview_dialog.refresh()
+
+    def _preview_closed(self, _obj=None):
+        self.preview_dialog = None
+
     def field_changed(self, keys):
         if self.refreshing:
             return
@@ -347,6 +502,8 @@ class Window(W.QMainWindow):
         label = "entrada" if count == 1 else "entradas"
         self.status.setText(f"{count} {label} · {state}")
         self.setWindowTitle(f"Limine Editor {__version__}" + (" *" if self.dirty() else ""))
+        if getattr(self, "preview_dialog", None) is not None:
+            self.preview_dialog.refresh()
 
     def discard(self):
         return not self.dirty() or W.QMessageBox.question(
