@@ -55,7 +55,7 @@ build_rpm() {
 
 build_arch() {
     cp packaging/PKGBUILD "$work/"
-    (cd "$work" && PKGDEST="$work" makepkg --nodeps --noconfirm --clean)
+    (cd "$work" && PKGDEST="$work" makepkg --noconfirm --clean)
     install -m644 "$work"/limine-editor-*.pkg.tar.* "$project/dist/"
 }
 
