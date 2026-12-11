@@ -2,9 +2,14 @@
 set -eu
 dest=${1:?Indica el directorio de instalación}
 install -Dm755 packaging/limine-editor "$dest/usr/bin/limine-editor"
-for file in limine_editor.py limine_config.py storage.py; do
+for file in limine_editor.py limine_config.py; do
     install -Dm644 "$file" "$dest/usr/share/limine-editor/$file"
 done
+# storage.py is the privileged helper: pkexec runs it directly through its
+# #!/usr/bin/python3 -I shebang and matches the es.limine.editor.manage
+# Polkit action by this path.
+install -Dm755 storage.py "$dest/usr/share/limine-editor/storage.py"
+install -Dm644 assets/es.limine.editor.policy "$dest/usr/share/polkit-1/actions/es.limine.editor.policy"
 install -Dm644 assets/limine-editor.desktop "$dest/usr/share/applications/limine-editor.desktop"
 install -Dm644 assets/limine-editor.svg "$dest/usr/share/icons/hicolor/scalable/apps/limine-editor.svg"
 install -Dm644 assets/limine-editor.png "$dest/usr/share/icons/hicolor/128x128/apps/limine-editor.png"
