@@ -100,7 +100,7 @@ Ejecuta `./packaging/build.sh deb`, `./packaging/build.sh rpm` o
 La construcción DEB usa `ar`, GNU tar y xz. La receta RPM usa `rpmbuild`
 y dependencias de Fedora. La receta Arch usa `makepkg` como usuario normal. La AppImage se construye
 con `./packaging/build-appimage.sh`, que necesita Python 3 con PyQt5,
-`qmake` (Qt 5), `linuxdeploy` y `linuxdeploy-plugin-qt`. Para la máxima
+`qmake` (Qt 5), `linuxdeploy`, `linuxdeploy-plugin-qt` y `appimagetool`. Para la máxima
 compatibilidad se construye sobre una base antigua (Ubuntu 22.04): la
 AppImage usa la glibc del sistema donde se ejecuta.
 
@@ -110,7 +110,9 @@ añade el nombre del paquete a la lista de paquetes del perfil de la ISO.
 
 Una etiqueta como `v0.1.3` que coincida con la versión de `packaging/PKGBUILD`
 activa la publicación del paquete Arch y de la AppImage, con su suma SHA-256
-firmada, en GitHub Releases.
+firmada, en GitHub Releases. La versión vive en cinco sitios que hay que subir
+juntos: `packaging/build.sh`, `packaging/PKGBUILD`, `packaging/limine-editor.spec`,
+`README.md` y `__version__` en `limine_config.py` (la que muestra la ventana).
 
 Distribución bajo GPL-3.0-or-later. La sintaxis de referencia se describe en
 [Limine CONFIG.md](https://github.com/Limine-Bootloader/Limine/blob/v12.x/CONFIG.md).

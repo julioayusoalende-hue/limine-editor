@@ -11,7 +11,7 @@ import sys
 
 from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
-from limine_config import Config, helper_path
+from limine_config import Config, __version__, helper_path
 from storage import digest, read, store
 
 BASE = Path(__file__).resolve().parent
@@ -96,7 +96,7 @@ def text_editor(read_only=False):
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Limine Editor")
+        self.setWindowTitle(f"Limine Editor {__version__}")
         self.resize(960, 720)
         self.setMinimumSize(740, 560)
         self.setStyleSheet(STYLE)
@@ -346,7 +346,7 @@ class Window(W.QMainWindow):
         count = len(self.config.entries())
         label = "entrada" if count == 1 else "entradas"
         self.status.setText(f"{count} {label} · {state}")
-        self.setWindowTitle("Limine Editor" + (" *" if self.dirty() else ""))
+        self.setWindowTitle(f"Limine Editor {__version__}" + (" *" if self.dirty() else ""))
 
     def discard(self):
         return not self.dirty() or W.QMessageBox.question(
