@@ -32,11 +32,15 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("en", descriptions)
         self.assertIn("es", descriptions)
 
-    def test_helper_has_shebang_and_is_executable(self):
+    def test_helper_has_shebang_and_is_installed_executable(self):
         storage = ROOT / "storage.py"
         self.assertTrue(storage.read_text(encoding="utf-8").startswith(
             "#!/usr/bin/python3 -I\n"))
-        self.assertTrue(storage.stat().st_mode & 0o111)
+        # The installed mode is what matters, and it comes from
+        # install-files.sh: file uploads to GitHub do not preserve the
+        # executable bit in the repository, so the repo mode is not asserted.
+        installer = (ROOT / "packaging" / "install-files.sh").read_text(encoding="utf-8")
+        self.assertIn("install -Dm755 storage.py", installer)
 
 
 if __name__ == "__main__":
