@@ -56,8 +56,8 @@ mkdir -p dist "$appdir/usr/bin" "$appdir/usr/share/limine-editor" \
 
 # Application files.
 cp limine_editor.py limine_config.py storage.py "$appdir/usr/share/limine-editor/"
-cp assets/limine-editor.desktop "$appdir/usr/share/applications/"
-cp assets/limine-editor.metainfo.xml "$appdir/usr/share/metainfo/"
+cp assets/io.github.julioayusoalende_hue.limine-editor.desktop "$appdir/usr/share/applications/"
+cp assets/io.github.julioayusoalende_hue.limine-editor.metainfo.xml "$appdir/usr/share/metainfo/"
 cp assets/limine-editor.svg "$appdir/usr/share/icons/hicolor/scalable/apps/"
 cp assets/limine-editor.png "$appdir/usr/share/icons/hicolor/128x128/apps/"
 cp assets/es.limine.editor.policy "$appdir/usr/share/polkit-1/actions/"
@@ -107,7 +107,7 @@ cp assets/limine-editor.png "$appdir/limine-editor.png"
 chmod -R a+rX "$appdir"
 
 # Version for the AppImage file name.
-printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/limine-editor.desktop"
+printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/io.github.julioayusoalende_hue.limine-editor.desktop"
 
 # Bundle the interpreter and Qt. The PyQt5 modules are passed as libraries
 # so linuxdeploy traces their Qt dependencies and the Qt plugin deploys
@@ -118,7 +118,7 @@ printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/l
     --library "$pyqt5/QtCore.abi3.so" \
     --library "$pyqt5/QtGui.abi3.so" \
     --library "$pyqt5/QtWidgets.abi3.so" \
-    --desktop-file "$appdir/usr/share/applications/limine-editor.desktop" \
+    --desktop-file "$appdir/usr/share/applications/io.github.julioayusoalende_hue.limine-editor.desktop" \
     --icon-file "$appdir/usr/share/icons/hicolor/128x128/apps/limine-editor.png" \
     --plugin qt \
     --custom-apprun "$work/AppRun")
