@@ -8,7 +8,7 @@ case "$target" in
 esac
 cd "$(dirname "$0")/.."
 project=$PWD
-version=0.1.3
+version=0.1.4
 release=1
 source_name=limine-editor-$version
 work=$(mktemp -d)
