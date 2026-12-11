@@ -28,14 +28,20 @@ El formato antiguo `limine.cfg` queda fuera del alcance de esta versión.
 
 ## Arch Linux y distribuciones derivadas
 
-Descarga el archivo `limine-editor-…-any.pkg.tar.zst` y `SHA256SUMS`
-de [Releases](../../releases). En el directorio de descarga, comprueba el
-archivo e instálalo con pacman:
+Descarga el archivo `limine-editor-…-any.pkg.tar.zst`, `SHA256SUMS` y
+`SHA256SUMS.sig` de [Releases](../../releases). En el directorio de descarga,
+comprueba la firma y el archivo e instálalo con pacman:
 
 ```sh
+gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
+gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
 sudo pacman -U ./limine-editor-0.1.0-1-any.pkg.tar.zst
 ```
+
+La clave de firma de las releases es `Limine Editor <epdc@msn.com>`, huella
+`D4D8ED3DE63E1B611D283270F29216818C33A351`. Su clave pública también está en
+el repositorio (`packaging/limine-editor-release-key.asc`).
 
 Para compilar el paquete desde este repositorio, instala las herramientas
 de Arch y ejecuta el script como usuario normal:

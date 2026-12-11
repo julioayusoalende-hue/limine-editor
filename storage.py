@@ -40,11 +40,20 @@ def staged(path, data, metadata):
                 if os.geteuid() == 0:
                     os.fchown(stream.fileno(), metadata.st_uid, metadata.st_gid)
                 os.fchmod(stream.fileno(), stat.S_IMODE(metadata.st_mode))
-                for name in os.listxattr(path, follow_symlinks=False):
+                try:
+                    names = os.listxattr(path, follow_symlinks=False)
+                except OSError:
+                    # Filesystems such as FAT (the EFI system partition)
+                    # do not support extended attributes.
+                    names = []
+                for name in names:
                     # SELinux assigns the label for the filesystem location.
                     if name != "security.selinux":
-                        value = os.getxattr(path, name, follow_symlinks=False)
-                        os.setxattr(stream.fileno(), name, value)
+                        try:
+                            value = os.getxattr(path, name, follow_symlinks=False)
+                            os.setxattr(stream.fileno(), name, value)
+                        except OSError:
+                            continue
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
