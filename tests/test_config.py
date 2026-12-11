@@ -137,6 +137,18 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNone(Cfg._boot_path("guid(1234):/fondo.png", root))
         self.assertIsNone(Cfg._boot_path("boot():", root))
 
+    def test_apply_swatch(self):
+        from limine_config import apply_swatch
+
+        self.assertEqual(apply_swatch("68DFCC", "FF0000"), "FF0000")
+        self.assertEqual(apply_swatch("", "FF0000"), "FF0000")
+        # An 8-digit value (terminal background) keeps its transparency byte.
+        self.assertEqual(apply_swatch("80FF0000", "00FF00"), "8000FF00")
+        self.assertEqual(apply_swatch("00FF0000", "68DFCC"), "0068DFCC")
+        # An invalid swatch leaves the value untouched.
+        self.assertEqual(apply_swatch("68DFCC", "ZZZZZZ"), "68DFCC")
+        self.assertEqual(apply_swatch("68DFCC", "12345"), "68DFCC")
+
 
 if __name__ == "__main__":
     unittest.main()
