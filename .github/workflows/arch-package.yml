@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed desktop-file-utils git gnupg python python-pyqt5
+        run: pacman -Syu --noconfirm --needed appstream desktop-file-utils git gnupg hicolor-icon-theme polkit python python-pyqt5
       - name: Build and verify Arch package
         shell: bash
         run: |
@@ -25,11 +25,13 @@ jobs:
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           runuser -u builder -- ./packaging/build.sh arch
-          desktop-file-validate assets/limine-editor.desktop
+          desktop-file-validate assets/io.github.julioayusoalende_hue.limine-editor.desktop
           python -m py_compile limine_editor.py limine_config.py storage.py
           pacman -Qip dist/*.pkg.tar.zst
       - name: Run tests
         run: python -m unittest discover -s tests -v
+      - name: Validate AppStream metadata
+        run: appstreamcli validate assets/io.github.julioayusoalende_hue.limine-editor.metainfo.xml
       - uses: actions/upload-artifact@v7
         with:
           name: limine-editor-arch
