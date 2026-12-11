@@ -90,6 +90,8 @@ montarse; sin FUSE, extráela con
 diálogo genérico de Polkit: la acción propia (`es.limine.editor.manage`)
 solo se aplica al paquete instalado. El paquete nativo sigue siendo la forma
 recomendada de instalar la aplicación, especialmente en AyusOS Rolling.
+Las actualizaciones de la AppImage se pueden aplicar con AppImageUpdate,
+que descarga solo los bloques que cambian.
 
 ## Empaquetado
 
