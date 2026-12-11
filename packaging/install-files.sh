@@ -11,6 +11,7 @@ done
 install -Dm755 storage.py "$dest/usr/share/limine-editor/storage.py"
 install -Dm644 assets/es.limine.editor.policy "$dest/usr/share/polkit-1/actions/es.limine.editor.policy"
 install -Dm644 assets/limine-editor.desktop "$dest/usr/share/applications/limine-editor.desktop"
+install -Dm644 assets/limine-editor.metainfo.xml "$dest/usr/share/metainfo/limine-editor.metainfo.xml"
 install -Dm644 assets/limine-editor.svg "$dest/usr/share/icons/hicolor/scalable/apps/limine-editor.svg"
 install -Dm644 assets/limine-editor.png "$dest/usr/share/icons/hicolor/128x128/apps/limine-editor.png"
 install -Dm644 README.md "$dest/usr/share/doc/limine-editor/README.md"

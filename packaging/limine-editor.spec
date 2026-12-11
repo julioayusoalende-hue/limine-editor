@@ -22,6 +22,7 @@ sh packaging/install-files.sh "%{buildroot}"
 %{_datadir}/limine-editor/
 %{_datadir}/polkit-1/actions/es.limine.editor.policy
 %{_datadir}/applications/limine-editor.desktop
+%{_datadir}/metainfo/limine-editor.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/limine-editor.svg
 %{_datadir}/icons/hicolor/128x128/apps/limine-editor.png
 %{_docdir}/limine-editor/

@@ -45,7 +45,7 @@ pyqt5=$(python3 -c "import PyQt5, os; print(os.path.dirname(PyQt5.__file__))")
 python_bin=$(command -v python3)
 
 mkdir -p dist "$appdir/usr/bin" "$appdir/usr/share/limine-editor" \
-    "$appdir/usr/share/applications" \
+    "$appdir/usr/share/applications" "$appdir/usr/share/metainfo" \
     "$appdir/usr/share/icons/hicolor/scalable/apps" \
     "$appdir/usr/share/icons/hicolor/128x128/apps" \
     "$appdir/usr/share/polkit-1/actions" \
@@ -54,6 +54,7 @@ mkdir -p dist "$appdir/usr/bin" "$appdir/usr/share/limine-editor" \
 # Application files.
 cp limine_editor.py limine_config.py storage.py "$appdir/usr/share/limine-editor/"
 cp assets/limine-editor.desktop "$appdir/usr/share/applications/"
+cp assets/limine-editor.metainfo.xml "$appdir/usr/share/metainfo/"
 cp assets/limine-editor.svg "$appdir/usr/share/icons/hicolor/scalable/apps/"
 cp assets/limine-editor.png "$appdir/usr/share/icons/hicolor/128x128/apps/"
 cp assets/es.limine.editor.policy "$appdir/usr/share/polkit-1/actions/"
@@ -107,7 +108,8 @@ printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/l
 
 # Bundle the interpreter and Qt. The PyQt5 modules are passed as libraries
 # so linuxdeploy traces their Qt dependencies and the Qt plugin deploys
-# the matching Qt libraries and plugins.
+# the matching Qt libraries and plugins. The update information lets
+# AppImageUpdate fetch delta updates from the GitHub releases.
 (cd "$work" && LINUXDEPLOY_OUTPUT_VERSION="$version" "$linuxdeploy" --appdir "$appdir" \
     --executable "$python_bin" \
     --library "$pyqt5/QtCore.abi3.so" \
@@ -117,10 +119,20 @@ printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/l
     --icon-file "$appdir/usr/share/icons/hicolor/128x128/apps/limine-editor.png" \
     --plugin qt \
     --custom-apprun "$work/AppRun" \
+    --update-information "gh-releases-zsync:julioayusoalende-hue/limine-editor|latest|limine-editor-*-x86_64.AppImage.zsync" \
     --output appimage)
 
 # linuxdeploy names the file from the desktop entry (Limine_Editor-...);
 # move it to dist/ under the canonical lowercase name.
 image=$(ls "$work"/*.AppImage)
 install -m755 "$image" "$output"
+
+# Delta updates: a .zsync file lets AppImageUpdate download only the
+# changed blocks of the next release. Generated when zsyncmake is
+# available; a local build without it still produces the AppImage.
+if command -v zsyncmake >/dev/null; then
+    zsyncmake -u "https://github.com/julioayusoalende-hue/limine-editor/releases/download/v$version/limine-editor-$version-x86_64.AppImage" "$output"
+else
+    echo "zsyncmake no disponible: sin archivo .zsync." >&2
+fi
 echo "AppImage: $output ($(stat -c%s "$output") bytes)"

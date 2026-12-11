@@ -30,7 +30,8 @@ Version: $version-$release
 Architecture: all
 Section: admin
 Priority: optional
-Maintainer: AyusOS Rolling
+Maintainer: Julio Ayuso <epdc@msn.com>
+Homepage: https://github.com/julioayusoalende-hue/limine-editor
 Depends: python3, python3-pyqt5, pkexec | policykit-1, hicolor-icon-theme
 Description: Desktop editor for the Limine boot menu
  Edit boot entries and appearance with change review and backups.
