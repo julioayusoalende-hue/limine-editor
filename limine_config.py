@@ -7,7 +7,7 @@ import re
 # Application version, shown in the window title. Bump it together with
 # packaging/build.sh, packaging/PKGBUILD, packaging/limine-editor.spec
 # and README.md when cutting a release.
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
 HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
 OPTION = re.compile(r"^([ \t]*)([\w]+)([ \t]*:[ \t]*)(.*)$")
