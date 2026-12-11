@@ -6,10 +6,10 @@
 # (Ubuntu 22.04) for the widest compatibility: the AppImage uses the host
 # glibc, so a build on a new distribution only runs on newer systems.
 #
-# Required tools: python3 with PyQt5, qmake (Qt 5), linuxdeploy and
-# linuxdeploy-plugin-qt. Pass their locations with LINUXDEPLOY and
-# LINUXDEPLOY_PLUGIN_QT, or put them on PATH. The output is written to
-# dist/limine-editor-<version>-x86_64.AppImage.
+# Required tools: python3 with PyQt5, qmake (Qt 5), linuxdeploy,
+# linuxdeploy-plugin-qt and appimagetool. Pass their locations with
+# LINUXDEPLOY, LINUXDEPLOY_PLUGIN_QT and APPIMAGETOOL, or put them on
+# PATH. The output is written to dist/limine-editor-<version>-x86_64.AppImage.
 #
 # The resulting AppImage is for validation and portable use only; the
 # native package remains the way to install the application, because the
@@ -31,10 +31,13 @@ output="dist/limine-editor-$version-x86_64.AppImage"
 
 linuxdeploy=${LINUXDEPLOY:-linuxdeploy}
 plugin_qt=${LINUXDEPLOY_PLUGIN_QT:-linuxdeploy-plugin-qt}
+appimagetool=${APPIMAGETOOL:-appimagetool}
 command -v "$linuxdeploy" >/dev/null || {
     echo "Falta linuxdeploy (LINUXDEPLOY)." >&2; exit 1; }
 command -v "$plugin_qt" >/dev/null || {
     echo "Falta linuxdeploy-plugin-qt (LINUXDEPLOY_PLUGIN_QT)." >&2; exit 1; }
+command -v "$appimagetool" >/dev/null || {
+    echo "Falta appimagetool (APPIMAGETOOL)." >&2; exit 1; }
 command -v qmake >/dev/null || { echo "Falta qmake (Qt 5)." >&2; exit 1; }
 python3 -c "import PyQt5.QtWidgets" 2>/dev/null || {
     echo "Falta python3-pyqt5." >&2; exit 1; }
@@ -108,8 +111,8 @@ printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/l
 
 # Bundle the interpreter and Qt. The PyQt5 modules are passed as libraries
 # so linuxdeploy traces their Qt dependencies and the Qt plugin deploys
-# the matching Qt libraries and plugins. The update information lets
-# AppImageUpdate fetch delta updates from the GitHub releases.
+# the matching Qt libraries and plugins. linuxdeploy only deploys here;
+# appimagetool packages the AppDir and embeds the update information.
 (cd "$work" && LINUXDEPLOY_OUTPUT_VERSION="$version" "$linuxdeploy" --appdir "$appdir" \
     --executable "$python_bin" \
     --library "$pyqt5/QtCore.abi3.so" \
@@ -118,20 +121,32 @@ printf 'X-AppImage-Version=%s\n' "$version" >> "$appdir/usr/share/applications/l
     --desktop-file "$appdir/usr/share/applications/limine-editor.desktop" \
     --icon-file "$appdir/usr/share/icons/hicolor/128x128/apps/limine-editor.png" \
     --plugin qt \
-    --custom-apprun "$work/AppRun" \
-    --update-information "gh-releases-zsync:julioayusoalende-hue/limine-editor|latest|limine-editor-*-x86_64.AppImage.zsync" \
-    --output appimage)
+    --custom-apprun "$work/AppRun")
 
-# linuxdeploy names the file from the desktop entry (Limine_Editor-...);
-# move it to dist/ under the canonical lowercase name.
+# Delta updates: the AppImage embeds the URL of a stable-named .zsync
+# file, served by the latest release, so AppImageUpdate can fetch only
+# the changed blocks. Only embed it when zsyncmake is available to
+# generate the matching .zsync file.
+update_info=""
+if command -v zsyncmake >/dev/null; then
+    update_info="zsync|https://github.com/julioayusoalende-hue/limine-editor/releases/latest/download/limine-editor-x86_64.AppImage.zsync"
+fi
+appimagetool_args=()
+[ -n "$update_info" ] && appimagetool_args=(-u "$update_info")
+# appimagetool writes the AppImage next to the AppDir's parent.
+(cd "$work" && "$appimagetool" "${appimagetool_args[@]}" "$appdir")
+
+# Move the AppImage to dist/ under the canonical lowercase name.
 image=$(ls "$work"/*.AppImage)
 install -m755 "$image" "$output"
 
-# Delta updates: a .zsync file lets AppImageUpdate download only the
-# changed blocks of the next release. Generated when zsyncmake is
-# available; a local build without it still produces the AppImage.
+# Regenerate the .zsync file with the URL of this release's AppImage
+# (appimagetool's own copy carries only the bare file name) and publish
+# it under the stable name the update information points to.
 if command -v zsyncmake >/dev/null; then
-    zsyncmake -u "https://github.com/julioayusoalende-hue/limine-editor/releases/download/v$version/limine-editor-$version-x86_64.AppImage" "$output"
+    # zsyncmake writes the .zsync file in the current directory.
+    (cd dist && zsyncmake -u "https://github.com/julioayusoalende-hue/limine-editor/releases/download/v$version/limine-editor-$version-x86_64.AppImage" "limine-editor-$version-x86_64.AppImage")
+    mv "dist/limine-editor-$version-x86_64.AppImage.zsync" "dist/limine-editor-x86_64.AppImage.zsync"
 else
     echo "zsyncmake no disponible: sin archivo .zsync." >&2
 fi
