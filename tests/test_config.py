@@ -44,6 +44,32 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.values(("timeout",)), ["10"])
         self.assertIn("interface_branding: Limine", str(config))
 
+    def test_default_entry_warnings(self):
+        config = Config("default_entry: 9\n/Linux\n    protocol: linux\n")
+        self.assertTrue(any("default_entry" in w for w in config.warnings()))
+        config = Config("default_entry: /Linux\n/Linux\n    protocol: linux\n")
+        self.assertEqual(config.warnings(), [])
+        config = Config("default_entry: /No existe\n/Linux\n    protocol: linux\n")
+        self.assertTrue(any("no existe" in w for w in config.warnings()))
+        config = Config("default_entry: /Sub\n/Sub\n    //Hijo\n        protocol: linux\n")
+        self.assertTrue(any("directorio" in w for w in config.warnings()))
+
+    def test_boot_path_warnings(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            boot = Path(root)
+            (boot / "vmlinuz-linux").write_text("kernel", encoding="utf-8")
+            config = Config("/Linux\n    protocol: linux\n"
+                            "    path: /vmlinuz-linux\n"
+                            "    module_path: boot():/no-existe.img\n")
+            warnings = config.warnings(boot)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("module_path", warnings[0])
+            # Drive specifiers that cannot be resolved locally are skipped.
+            config = Config("/Linux\n    protocol: linux\n    path: guid(1234):/vmlinuz\n")
+            self.assertEqual(config.warnings(boot), [])
+
 
 if __name__ == "__main__":
     unittest.main()
