@@ -1,5 +1,5 @@
 Name:           limine-editor
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Desktop editor for the Limine boot menu
 License:        GPL-3.0-or-later
