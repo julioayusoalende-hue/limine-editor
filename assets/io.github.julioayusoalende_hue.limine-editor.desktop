@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Limine Editor
+GenericName=Boot Menu Editor
+GenericName[es]=Editor del menú de arranque
+Comment=Edit the Limine boot menu
+Comment[es]=Edita el menú de arranque de Limine
+Exec=limine-editor %f
+Icon=limine-editor
+Terminal=false
+Categories=System;
+Keywords=Limine;Boot;EFI;
