@@ -70,6 +70,21 @@ class ConfigTests(unittest.TestCase):
             config = Config("/Linux\n    protocol: linux\n    path: guid(1234):/vmlinuz\n")
             self.assertEqual(config.warnings(boot), [])
 
+    def test_helper_path(self):
+        from limine_config import helper_path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            # No bundled helper next to the reference: installed location.
+            reference = Path(root) / "limine_editor.py"
+            reference.write_text("", encoding="utf-8")
+            self.assertEqual(helper_path(reference),
+                             Path("/usr/share/limine-editor/storage.py"))
+            # Bundled helper next to the reference: that copy wins.
+            bundled = Path(root) / "storage.py"
+            bundled.write_text("", encoding="utf-8")
+            self.assertEqual(helper_path(reference), bundled)
+
 
 if __name__ == "__main__":
     unittest.main()
