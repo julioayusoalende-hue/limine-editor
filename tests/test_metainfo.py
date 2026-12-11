@@ -12,11 +12,11 @@ ASSETS = Path(__file__).resolve().parent.parent / "assets"
 
 class MetainfoTests(unittest.TestCase):
     def test_metainfo_is_valid(self):
-        tree = ET.parse(ASSETS / "limine-editor.metainfo.xml")
+        tree = ET.parse(ASSETS / "io.github.julioayusoalende_hue.limine-editor.metainfo.xml")
         root = tree.getroot()
         self.assertEqual(root.tag, "component")
         self.assertEqual(root.get("type"), "desktop-application")
-        self.assertEqual(root.findtext("id"), "limine-editor")
+        self.assertEqual(root.findtext("id"), "io.github.julioayusoalende_hue.limine-editor")
         self.assertEqual(root.findtext("name"), "Limine Editor")
         summaries = {el.get("{http://www.w3.org/XML/1998/namespace}lang", "en"): el.text
                      for el in root.findall("summary")}
@@ -26,7 +26,7 @@ class MetainfoTests(unittest.TestCase):
         launchable = root.find("launchable")
         self.assertEqual(launchable.get("type"), "desktop-id")
         desktop = launchable.text
-        self.assertEqual(desktop, "limine-editor.desktop")
+        self.assertEqual(desktop, "io.github.julioayusoalende_hue.limine-editor.desktop")
         self.assertTrue((ASSETS / desktop).is_file())
         self.assertTrue(root.findtext("url[@type='homepage']").startswith("https://"))
 
