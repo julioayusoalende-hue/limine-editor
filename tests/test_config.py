@@ -86,5 +86,18 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(helper_path(reference), bundled)
 
 
+    def test_version_matches_pkgbuild(self):
+        # The version shown in the window title must match the packaged
+        # version, so a release bump cannot forget one of the two.
+        from limine_config import __version__
+        import re
+
+        pkgbuild = Path(__file__).resolve().parent.parent / "packaging" / "PKGBUILD"
+        match = re.search(r"^pkgver=([0-9.]+)$", pkgbuild.read_text(encoding="utf-8"),
+                          re.MULTILINE)
+        self.assertIsNotNone(match, "PKGBUILD has no pkgver line")
+        self.assertEqual(__version__, match.group(1))
+
+
 if __name__ == "__main__":
     unittest.main()
