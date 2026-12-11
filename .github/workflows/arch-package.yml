@@ -28,32 +28,62 @@ jobs:
           desktop-file-validate assets/limine-editor.desktop
           python -m py_compile limine_editor.py limine_config.py storage.py
           pacman -Qip dist/*.pkg.tar.zst
-          (cd dist && sha256sum ./*.pkg.tar.zst > SHA256SUMS)
       - name: Run tests
         run: python -m unittest discover -s tests -v
-      - name: Sign SHA256SUMS
-        if: github.event_name != 'pull_request'
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
-          (cd dist && gpg --batch --yes --pinentry-mode loopback \
-            --local-user "$GPG_KEY_ID" --detach-sign --output SHA256SUMS.sig SHA256SUMS \
-            && gpg --batch --verify SHA256SUMS.sig SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: limine-editor-arch
-          path: |
-            dist/*.pkg.tar.zst
-            dist/SHA256SUMS
-            dist/SHA256SUMS.sig
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  appimage:
+    # Built on an old base for the widest compatibility: an AppImage uses
+    # the host glibc, so a build on a new distribution only runs there.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 python3-pyqt5 qt5-qmake xvfb
+      - name: Download linuxdeploy
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/appimage-tools
+          cd /tmp/appimage-tools
+          curl -sL -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -sL -o linuxdeploy-plugin-qt.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage linuxdeploy-plugin-qt.AppImage
+          ./linuxdeploy.AppImage --appimage-extract >/dev/null
+          mv squashfs-root linuxdeploy-root
+          ./linuxdeploy-plugin-qt.AppImage --appimage-extract >/dev/null
+          mv squashfs-root linuxdeploy-plugin-qt-root
+      - name: Build AppImage
+        env:
+          LINUXDEPLOY: /tmp/appimage-tools/linuxdeploy-root/usr/bin/linuxdeploy
+          LINUXDEPLOY_PLUGIN_QT: /tmp/appimage-tools/linuxdeploy-plugin-qt-root/usr/bin/linuxdeploy-plugin-qt
+        run: |
+          export PATH="/tmp/appimage-tools/linuxdeploy-root/usr/bin:/tmp/appimage-tools/linuxdeploy-plugin-qt-root/usr/bin:$PATH"
+          bash packaging/build-appimage.sh
+          ls -l dist/*.AppImage
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          ./dist/*.AppImage --appimage-extract >/dev/null
+          mv squashfs-root /tmp/limine.AppDir
+          Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          # A GUI that starts and stays open is killed by timeout (124).
+          DISPLAY=:99 timeout 10 /tmp/limine.AppDir/AppRun || test $? -eq 124
+      - uses: actions/upload-artifact@v7
+        with:
+          name: limine-editor-appimage
+          path: dist/*.AppImage
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: [package, appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,7 +92,22 @@ jobs:
         with:
           name: limine-editor-arch
           path: dist
-      - name: Publish Arch package
+      - uses: actions/download-artifact@v8
+        with:
+          name: limine-editor-appimage
+          path: dist
+      - name: Sign SHA256SUMS
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum ./*.pkg.tar.zst ./*.AppImage > SHA256SUMS)
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          (cd dist && gpg --batch --yes --pinentry-mode loopback \
+            --local-user "$GPG_KEY_ID" --detach-sign --output SHA256SUMS.sig SHA256SUMS \
+            && gpg --batch --verify SHA256SUMS.sig SHA256SUMS)
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -70,11 +115,14 @@ jobs:
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"
           packages=(dist/limine-editor-*.pkg.tar.zst)
+          images=(dist/limine-editor-*-x86_64.AppImage)
           [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
           [[ "${packages[0]}" == "dist/limine-editor-$version-"*.pkg.tar.zst ]]
+          [[ ${#images[@]} == 1 && -f "${images[0]}" ]]
+          [[ "${images[0]}" == "dist/limine-editor-$version-x86_64.AppImage" ]]
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" "${packages[0]}" dist/SHA256SUMS dist/SHA256SUMS.sig --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" "${packages[0]}" "${images[0]}" dist/SHA256SUMS dist/SHA256SUMS.sig --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" "${packages[0]}" dist/SHA256SUMS dist/SHA256SUMS.sig \
+            gh release create "$tag" "${packages[0]}" "${images[0]}" dist/SHA256SUMS dist/SHA256SUMS.sig \
               --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Limine Editor $version"
           fi
