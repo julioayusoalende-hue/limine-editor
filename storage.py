@@ -1,0 +1,126 @@
+"""Atomic writes with a backup and optimistic conflict detection."""
+
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+LIMIT = 16 * 1024 * 1024
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        metadata = os.fstat(stream.fileno())
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("Selecciona un archivo de configuración regular.")
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise ValueError("El archivo supera el límite de 16 MiB.")
+    return data, metadata
+
+
+@contextmanager
+def staged(path, data, metadata):
+    fd, filename = tempfile.mkstemp(prefix=".limine-editor-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            if metadata:
+                if os.geteuid() == 0:
+                    os.fchown(stream.fileno(), metadata.st_uid, metadata.st_gid)
+                os.fchmod(stream.fileno(), stat.S_IMODE(metadata.st_mode))
+                for name in os.listxattr(path, follow_symlinks=False):
+                    # SELinux assigns the label for the filesystem location.
+                    if name != "security.selinux":
+                        value = os.getxattr(path, name, follow_symlinks=False)
+                        os.setxattr(stream.fileno(), name, value)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        yield filename
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(filename)
+
+
+def store(path, source, expected):
+    data = source.encode("utf-8")
+    if len(data) > LIMIT:
+        raise ValueError("El archivo supera el límite de 16 MiB.")
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        return store_locked(path, data, expected, directory)
+    finally:
+        os.close(directory)
+
+
+def store_locked(path, data, expected, directory):
+    try:
+        original, metadata = read(path)
+    except FileNotFoundError:
+        original, metadata = None, None
+    if (digest(original) if original is not None else None) != expected:
+        raise ValueError("El archivo cambió en disco. Vuelve a abrirlo antes de guardar.")
+    backup = None
+    with staged(path, data, metadata) as pending:
+        if original is not None:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            backup = path.with_name(f"{path.name}.{timestamp}.bak")
+            with staged(path, original, metadata) as copy:
+                # The unique destination also works on EFI partitions using FAT.
+                os.replace(copy, backup)
+            current, current_stat = read(path)
+            if current != original or current_stat.st_ino != metadata.st_ino:
+                raise ValueError("El archivo cambió durante el guardado.")
+            os.replace(pending, path)
+        else:
+            if os.path.lexists(path):
+                raise ValueError("Ya existe un archivo en esa ubicación.")
+            os.replace(pending, path)
+        try:
+            os.fsync(directory)
+        except OSError as error:
+            if error.errno not in (errno.EINVAL, errno.ENOTSUP):
+                raise
+    return str(backup) if backup else None
+
+
+def privileged_main():
+    try:
+        operation, filename = sys.argv[1:]
+        path = Path(filename)
+        if not path.is_absolute() or path.name.lower() != "limine.conf":
+            raise ValueError("El acceso administrativo requiere un archivo limine.conf existente.")
+        path = path.resolve(strict=True)
+        if path.name.lower() != "limine.conf":
+            raise ValueError("La ruta real debe corresponder a limine.conf.")
+        if operation == "read":
+            result = read(path)[0].decode("utf-8")
+        elif operation == "write":
+            request = json.loads(sys.stdin.buffer.read(LIMIT * 6 + 1024))
+            if not isinstance(request["digest"], str):
+                raise ValueError("Abre el archivo existente antes de guardarlo.")
+            result = store(path, request["source"], request["digest"])
+        else:
+            raise ValueError("Operación desconocida.")
+        print(json.dumps({"result": result}))
+    except (OSError, ValueError, KeyError) as error:
+        print(json.dumps({"error": str(error)}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(privileged_main())

@@ -1,0 +1,15 @@
+pkgname=limine-editor
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Editor gráfico del menú de arranque de Limine'
+arch=('any')
+license=('GPL-3.0-or-later')
+depends=('python' 'python-pyqt5' 'polkit' 'hicolor-icon-theme')
+source=("limine-editor-$pkgver.tar.gz")
+sha256sums=('SKIP')
+options=('!strip' '!debug')
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    sh packaging/install-files.sh "$pkgdir"
+}

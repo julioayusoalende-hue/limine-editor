@@ -1,2 +1,75 @@
-# limine-editor
-Editor gráfico del menú de arranque de Limine para Arch Linux, AyusOS Rolling y otras distribuciones.
+# Limine Editor
+
+Editor de escritorio en español para los archivos `limine.conf` de Limine. La
+interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
+de AyusOS Rolling.
+
+- **Apariencia** permite editar el título, sus colores, los fondos y la resolución.
+- **Comportamiento** reúne la espera, la entrada predeterminada y el editor de Limine.
+- **Entradas** muestra las entradas y sus submenús como árbol. Permite añadir
+  entradas de primer nivel, editar bloques y mover o eliminar ramas completas.
+- **Configuración** permite editar el texto, incluidas las macros, directivas
+  adicionales y cabeceras de submenús.
+
+Usa **Buscar en el sistema** para seleccionar un archivo en las ubicaciones
+habituales o **Abrir** para elegirlo manualmente. El editor propone ubicaciones
+y el usuario identifica el archivo activo. Al guardar se muestra un diff y, si
+se reemplaza un archivo, se crea una copia `limine.conf.<fecha UTC>.bak` en la
+misma carpeta. El guardado rechaza archivos que hayan cambiado desde su apertura.
+Con el paquete instalado, la aplicación puede solicitar autorización mediante
+Polkit para leer o guardar un `limine.conf` protegido.
+
+La validación cubre la estructura del menú y los formatos de los campos
+guiados. Las rutas de Limine deben referirse a archivos accesibles durante el
+arranque. Si la distribución genera `limine.conf`, sus herramientas pueden
+sobrescribir los cambios. Si hay un hash de configuración inscrito, sigue el
+procedimiento de la distribución para actualizarlo antes de reiniciar.
+El formato antiguo `limine.cfg` queda fuera del alcance de esta versión.
+
+## Arch Linux y distribuciones derivadas
+
+Descarga el archivo `limine-editor-…-any.pkg.tar.zst` y `SHA256SUMS`
+de [Releases](../../releases). En el directorio de descarga, comprueba el
+archivo e instálalo con pacman:
+
+```sh
+sha256sum -c SHA256SUMS
+sudo pacman -U ./limine-editor-0.1.0-1-any.pkg.tar.zst
+```
+
+Para compilar el paquete desde este repositorio, instala las herramientas
+de Arch y ejecuta el script como usuario normal:
+
+```sh
+sudo pacman -S --needed base-devel
+./packaging/build.sh arch
+sudo pacman -U ./dist/limine-editor-0.1.0-1-any.pkg.tar.zst
+```
+
+Abre Limine Editor desde el menú de aplicaciones o con `limine-editor`.
+La configuración protegida requiere un agente gráfico de Polkit en sesión.
+Los paquetes DEB y RPM también se pueden construir localmente.
+
+Para probar desde el código fuente con Python 3 y PyQt5 instalados:
+
+```sh
+python3 limine_editor.py
+python3 limine_editor.py /ruta/a/limine.conf
+```
+
+## Empaquetado
+
+Ejecuta `./packaging/build.sh deb`, `./packaging/build.sh rpm` o
+`./packaging/build.sh arch`. El script genera los paquetes en `dist/`.
+La construcción DEB usa `ar`, GNU tar y xz. La receta RPM usa `rpmbuild`
+y dependencias de Fedora. La receta Arch usa `makepkg` como usuario normal.
+
+Para incluir la aplicación por defecto en AyusOS Rolling, incorpora
+`limine-editor` al repositorio de AyusOS mediante su canal habitual de firma y
+añade el nombre del paquete a la lista de paquetes del perfil de la ISO.
+
+Una etiqueta como `v0.1.0` que coincida con la versión de `packaging/PKGBUILD`
+activa la publicación del paquete Arch y su suma SHA-256 en GitHub Releases.
+
+Distribución bajo GPL-3.0-or-later. La sintaxis de referencia se describe en
+[Limine CONFIG.md](https://github.com/Limine-Bootloader/Limine/blob/v12.x/CONFIG.md).

@@ -1,0 +1,513 @@
+#!/usr/bin/python3
+"""Desktop editor for limine.conf."""
+
+import difflib
+import errno
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
+
+from limine_config import Config
+from storage import digest, read, store
+
+BASE = Path(__file__).resolve().parent
+HELPER = Path("/usr/share/limine-editor/storage.py")
+DEMO = """# Ejemplo de configuración de Limine
+timeout: 5
+interface_branding: Limine
+interface_branding_color: 68DFCC
+
+/Linux
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    module_path: boot():/initramfs-linux.img
+    cmdline: root=UUID=REEMPLAZAR rw
+"""
+FIELDS = (
+    (("interface_branding",), "Título del menú", "Limine"),
+    (("interface_branding_color", "interface_branding_colour"), "Color del título", "RRGGBB"),
+    (("wallpaper",), "Fondos (uno por línea)", "boot():/fondo.png"),
+    (("wallpaper_style",), "Ajuste del fondo", "stretched, centered o tiled"),
+    (("term_foreground",), "Color del texto", "RRGGBB"),
+    (("term_background",), "Fondo del texto", "TTRRGGBB"),
+    (("interface_resolution",), "Resolución del menú", "1920x1080"),
+    (("timeout",), "Espera (segundos)", "5 o no"),
+    (("default_entry",), "Entrada predeterminada", "1 o una ruta de entrada"),
+    (("remember_last_entry",), "Recordar última entrada (UEFI)", "yes o no"),
+    (("editor_enabled",), "Permitir edición al arrancar", "yes o no"),
+)
+STYLE = """
+QWidget { background: #101c20; color: #e8fff7; font-size: 13px; }
+QLabel#title { font-size: 26px; font-weight: 700; }
+QLabel#muted { color: #9ab6b5; }
+QPushButton, QToolButton { background: #203439; border: 1px solid #335259;
+    border-radius: 6px; padding: 7px 12px; }
+QPushButton:hover, QToolButton:hover { background: #315158; }
+QPushButton:disabled { color: #799491; background: #19292d; }
+QPushButton#primary { color: #102925; background: #68dfcc; font-weight: 700; }
+QPushButton#primary:hover { background: #a1e9e9; }
+QLineEdit, QPlainTextEdit, QTreeWidget { background: #14262b; border: 1px solid #335259;
+    border-radius: 5px; padding: 5px; selection-background-color: #235d59; }
+QTabWidget::pane { border: 1px solid #335259; border-radius: 5px; }
+QTabBar::tab { background: #192e33; padding: 10px 18px; margin-right: 3px; }
+QTabBar::tab:selected { background: #23504e; color: #c1fff4; }
+QWidget:focus { border-color: #68dfcc; }
+"""
+
+
+def preferred_files():
+    roots = (Path("/boot"), Path("/boot/efi"), Path("/efi"))
+    files = [Path("/limine.conf"), Path("/limine/limine.conf")]
+    for root in roots:
+        files.extend((root / "limine.conf", root / "limine/limine.conf",
+                      root / "EFI/BOOT/limine.conf", root / "EFI/limine/limine.conf"))
+    return [str(path) for path in files if path.is_file()]
+
+
+def elevated(operation, path, request=None):
+    if not HELPER.is_file():
+        raise ValueError("Instala el paquete de Limine Editor para editar archivos protegidos.")
+    result = subprocess.run(
+        ["/usr/bin/pkexec", "/usr/bin/python3", "-I", str(HELPER), operation, str(path)],
+        input=json.dumps(request), encoding="utf-8", capture_output=True, check=False,
+    )
+    if not result.stdout:
+        raise ValueError("La autorización administrativa no se completó.")
+    payload = json.loads(result.stdout)
+    if "error" in payload:
+        raise ValueError(payload["error"])
+    return payload["result"]
+
+
+def text_editor(read_only=False):
+    editor = W.QPlainTextEdit()
+    editor.setReadOnly(read_only)
+    editor.setLineWrapMode(W.QPlainTextEdit.NoWrap)
+    editor.setFont(G.QFontDatabase.systemFont(G.QFontDatabase.FixedFont))
+    return editor
+
+
+class Window(W.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Limine Editor")
+        self.resize(960, 720)
+        self.setMinimumSize(740, 560)
+        self.setStyleSheet(STYLE)
+        self.path = None
+        self.original = None
+        self.config = Config("")
+        self.refreshing = False
+
+        body = W.QWidget()
+        layout = W.QVBoxLayout(body)
+        layout.setContentsMargins(24, 20, 24, 14)
+        layout.setSpacing(14)
+        self.setCentralWidget(body)
+        header = W.QHBoxLayout()
+        icon = W.QLabel()
+        icon.setPixmap(self.windowIcon().pixmap(46, 46))
+        header.addWidget(icon)
+        titles = W.QVBoxLayout()
+        title = W.QLabel("Limine Editor")
+        title.setObjectName("title")
+        self.location = W.QLabel()
+        self.location.setTextFormat(C.Qt.PlainText)
+        self.location.setObjectName("muted")
+        self.location.setWordWrap(True)
+        self.location.setMaximumWidth(460)
+        titles.addWidget(title)
+        titles.addWidget(self.location)
+        header.addLayout(titles, 1)
+        self.button(header, "Abrir…", self.open_file)
+        self.button(header, "Buscar en el sistema…", self.discover)
+        save_button = self.button(header, "Revisar y guardar…", self.save)
+        save_button.setObjectName("primary")
+        layout.addLayout(header)
+
+        self.tabs = W.QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        self.fields = {}
+        self.add_settings("Apariencia", FIELDS[:7])
+        self.add_settings("Comportamiento", FIELDS[7:])
+        self.add_entries()
+        self.raw = text_editor()
+        self.raw.textChanged.connect(self.raw_changed)
+        self.tabs.addTab(self.raw, "Configuración")
+        self.tabs.currentChanged.connect(self.refresh_tab)
+        footer = W.QHBoxLayout()
+        self.status = W.QLabel()
+        self.status.setObjectName("muted")
+        footer.addWidget(self.status, 1)
+        self.button(footer, "Validar", self.check)
+        self.button(footer, "Guardar como…", lambda: self.save(as_copy=True))
+        self.button(footer, "Abrir ejemplo", self.load_demo)
+        layout.addLayout(footer)
+        W.QShortcut(G.QKeySequence.Open, self, activated=self.open_file)
+        W.QShortcut(G.QKeySequence.Save, self, activated=self.save)
+        self.set_document(DEMO)
+
+    def button(self, layout, label, action):
+        button = W.QPushButton(label)
+        button.clicked.connect(lambda: action())
+        layout.addWidget(button)
+        return button
+
+    def add_settings(self, label, fields):
+        page = W.QWidget()
+        form = W.QFormLayout(page)
+        form.setContentsMargins(24, 20, 24, 20)
+        form.setVerticalSpacing(12)
+        for keys, label_text, placeholder in fields:
+            if keys[0] == "wallpaper":
+                field = W.QPlainTextEdit()
+                field.setMaximumHeight(80)
+                field.textChanged.connect(lambda k=keys: self.field_changed(k))
+            else:
+                field = W.QLineEdit()
+                field.textEdited.connect(lambda _, k=keys: self.field_changed(k))
+            field.setPlaceholderText(placeholder)
+            self.fields[keys] = field
+            row = W.QHBoxLayout()
+            row.addWidget(field)
+            if placeholder in ("RRGGBB", "TTRRGGBB"):
+                self.button(row, "Elegir…", lambda k=keys: self.choose_colour(k))
+            title = W.QLabel(label_text)
+            title.setBuddy(field)
+            form.addRow(title, row)
+        if label == "Apariencia":
+            note = W.QLabel("Las rutas de los fondos deben ser accesibles para Limine al arrancar.")
+            note.setObjectName("muted")
+            form.addRow(note)
+        self.tabs.addTab(page, label)
+
+    def choose_colour(self, keys):
+        field = self.fields[keys]
+        if field.isReadOnly():
+            self.error("Edita las directivas repetidas en Configuración.")
+            return
+        value = field.text()
+        initial = G.QColor("#" + value[-6:])
+        colour = W.QColorDialog.getColor(initial, self, "Elegir color")
+        if colour.isValid():
+            prefix = value[:2] if keys[0] == "term_background" and len(value) == 8 else ""
+            if keys[0] == "term_background" and not prefix:
+                prefix = "00"
+            field.setText(prefix + colour.name()[1:].upper())
+            self.field_changed(keys)
+
+    def add_entries(self):
+        page = W.QWidget()
+        layout = W.QVBoxLayout(page)
+        self.tree = W.QTreeWidget()
+        self.tree.setHeaderLabels(["Entrada del menú", "Protocolo"])
+        self.tree.header().setSectionResizeMode(0, W.QHeaderView.Stretch)
+        self.tree.itemDoubleClicked.connect(lambda *_: self.edit_entry())
+        layout.addWidget(self.tree, 1)
+        buttons = W.QHBoxLayout()
+        self.button(buttons, "Añadir…", lambda: self.edit_entry(new=True))
+        self.button(buttons, "Editar…", self.edit_entry)
+        self.button(buttons, "Subir", lambda: self.move_entry(-1))
+        self.button(buttons, "Bajar", lambda: self.move_entry(1))
+        self.button(buttons, "Eliminar…", self.delete_entry)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        self.tabs.addTab(page, "Entradas")
+
+    def selection(self):
+        item = self.tree.currentItem()
+        return item.data(0, C.Qt.UserRole) if item else None
+
+    def rebuild_tree(self, selected):
+        self.tree.clear()
+        parents = {}
+        for entry in self.config.entries():
+            protocol = next((match[4] for _, match in self.config.options(
+                ("protocol",), entry.start + 1, entry.end
+            )), "")
+            parent = parents.get(entry.depth - 1, self.tree)
+            item = W.QTreeWidgetItem(parent, [entry.title, protocol])
+            item.setData(0, C.Qt.UserRole, entry)
+            parents = {depth: node for depth, node in parents.items() if depth < entry.depth}
+            parents[entry.depth] = item
+            if selected == entry.start:
+                self.tree.setCurrentItem(item)
+        self.tree.expandAll()
+
+    def edit_entry(self, new=False):
+        entry = self.selection()
+        if not new and entry is None:
+            return
+        if new:
+            start = end = len(self.config.lines)
+            value = "/Nueva entrada\n    protocol: linux\n    path: boot():/vmlinuz-linux\n"
+            depth = 1
+        else:
+            start, end, depth = entry.start, entry.end, entry.depth
+            value = "".join(self.config.lines[start:end])
+        dialog = W.QDialog(self)
+        dialog.setWindowTitle("Añadir entrada" if new else "Editar entrada")
+        dialog.resize(700, 420)
+        layout = W.QVBoxLayout(dialog)
+        layout.addWidget(W.QLabel("Edita el título y las opciones de la entrada."))
+        editor = text_editor()
+        editor.setPlainText(value)
+        layout.addWidget(editor)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+        buttons.button(W.QDialogButtonBox.Ok).setText("Aplicar")
+        buttons.button(W.QDialogButtonBox.Cancel).setText("Cancelar")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if not dialog.exec():
+            return
+        source = self.with_eol(editor.toPlainText())
+        headers = Config(source).entries()
+        if len(headers) != 1 or headers[0].start != 0 or headers[0].depth != depth or not headers[0].title:
+            self.error("Incluye un título en la primera línea y conserva el nivel de la entrada.")
+            return
+        if editor.toPlainText() == value.replace("\r\n", "\n"):
+            return
+        self.config.replace(start, end, source)
+        self.rebuild_tree(start)
+        self.update_status()
+
+    def delete_entry(self):
+        entry = self.selection()
+        if entry and W.QMessageBox.question(self, "Eliminar entrada",
+                f"¿Eliminar «{entry.title}» y sus subentradas del borrador?") == W.QMessageBox.Yes:
+            self.config.replace(entry.start, self.config.branch_end(entry), "")
+            self.rebuild_tree(None)
+            self.update_status()
+
+    def move_entry(self, direction):
+        entry = self.selection()
+        if entry:
+            start = self.config.move(entry, direction)
+            if start is not None:
+                self.rebuild_tree(start)
+                self.update_status()
+            else:
+                self.status.setText("La entrada ya está en el extremo de su grupo.")
+
+    def field_changed(self, keys):
+        if self.refreshing:
+            return
+        field = self.fields[keys]
+        value = field.text() if isinstance(field, W.QLineEdit) else field.toPlainText()
+        values = [line.strip() for line in value.splitlines() if line.strip()]
+        self.config.set_values(keys, values)
+        # Reflect in the source view without rebuilding the field being edited.
+        self.update_status()
+
+    def raw_changed(self):
+        if not self.refreshing:
+            self.config = Config(self.with_eol(self.raw.toPlainText()))
+            self.update_status()
+
+    def with_eol(self, text):
+        return text.replace("\n", self.config.eol)
+
+    def refresh_tab(self, index):
+        self.refreshing = True
+        try:
+            if index < 2:
+                for keys, field in self.fields.items():
+                    values = self.config.values(keys)
+                    if isinstance(field, W.QLineEdit):
+                        field.setText(values[0] if values else "")
+                        field.setReadOnly(len(values) > 1)
+                        field.setToolTip("Edita las directivas repetidas en Configuración."
+                                         if len(values) > 1 else "")
+                    else:
+                        field.setPlainText("\n".join(values))
+            elif index == 2:
+                current = self.selection()
+                self.rebuild_tree(current.start if current else None)
+            elif self.raw.toPlainText() != str(self.config).replace("\r\n", "\n"):
+                self.raw.setPlainText(str(self.config))
+        finally:
+            self.refreshing = False
+
+    def error(self, message):
+        W.QMessageBox.warning(self, "Limine Editor", str(message))
+
+    def dirty(self):
+        return str(self.config) != self.baseline
+
+    def update_status(self):
+        state = "Cambios sin guardar" if self.dirty() else "Sin cambios"
+        count = len(self.config.entries())
+        label = "entrada" if count == 1 else "entradas"
+        self.status.setText(f"{count} {label} · {state}")
+        self.setWindowTitle("Limine Editor" + (" *" if self.dirty() else ""))
+
+    def discard(self):
+        return not self.dirty() or W.QMessageBox.question(
+            self, "Cambios sin guardar", "¿Descartar los cambios del borrador?"
+        ) == W.QMessageBox.Yes
+
+    def set_document(self, source, path=None):
+        self.config = Config(source)
+        self.path = path
+        self.original = source if path else None
+        self.baseline = source
+        self.location.setText(str(path) if path else "Ejemplo · configuración de prueba")
+        self.refresh_tab(self.tabs.currentIndex())
+        self.update_status()
+
+    def load_demo(self):
+        if self.discard():
+            self.set_document(DEMO)
+
+    def open_file(self):
+        filename, _ = W.QFileDialog.getOpenFileName(self, "Abrir configuración de Limine",
+            str(self.path.parent if self.path else Path("/boot")), "Todos los archivos (*)")
+        if filename:
+            self.load(filename)
+
+    def discover(self):
+        choices = preferred_files()
+        if not choices:
+            W.QMessageBox.information(self, "Buscar configuración",
+                "No se encontraron archivos en las rutas habituales. Selecciona el archivo manualmente.")
+            self.open_file()
+            return
+        filename, accepted = W.QInputDialog.getItem(self, "Configuraciones encontradas",
+            "Elige la configuración que usa tu instalación", choices, editable=False)
+        if accepted:
+            self.load(filename)
+
+    def load(self, filename):
+        if not self.discard():
+            return
+        try:
+            path = Path(filename).absolute()
+            try:
+                path = path.resolve(strict=True)
+                source = read(path)[0].decode("utf-8")
+            except PermissionError:
+                source = elevated("read", path)
+            self.set_document(source, path)
+        except (OSError, ValueError) as error:
+            self.error(error)
+
+    def check(self, notify=True):
+        errors = self.config.validate()
+        validators = {
+            "timeout": r"(?:no|[0-9]+(?:\.[0-9]+)?)",
+            "wallpaper_style": r"(?:stretched|centered|tiled)",
+            "interface_resolution": r"[1-9][0-9]*x[1-9][0-9]*",
+            "interface_branding_color": r"[0-9a-fA-F]{6}",
+            "term_foreground": r"[0-9a-fA-F]{6}",
+            "term_background": r"[0-9a-fA-F]{8}",
+            "remember_last_entry": r"(?:yes|no)",
+            "editor_enabled": r"(?:yes|no)",
+        }
+        original = Config(self.original or "")
+        for keys, label, _ in FIELDS:
+            values = self.config.values(keys)
+            pattern = validators.get(keys[0])
+            if pattern and values != original.values(keys):
+                if any(not re.fullmatch(pattern, value) for value in values):
+                    errors.append(f"{label}: valor inválido.")
+        if errors:
+            self.error("\n".join(errors[:12]))
+            return False
+        if notify:
+            W.QMessageBox.information(self, "Validación básica",
+                "La configuración pasó la revisión básica. Comprueba las rutas y los parámetros de tu equipo.")
+        return True
+
+    def review(self, path, before, after):
+        dialog = W.QDialog(self)
+        dialog.setWindowTitle("Revisar cambios")
+        dialog.resize(820, 500)
+        layout = W.QVBoxLayout(dialog)
+        label = W.QLabel(str(path))
+        label.setTextFormat(C.Qt.PlainText)
+        layout.addWidget(label)
+        note = W.QLabel("Si reordenaste entradas, revisa el valor de default_entry. "
+                        "Si Limine verifica la configuración con Secure Boot, actualiza el hash "
+                        "mediante el procedimiento de tu distribución.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        editor = text_editor(read_only=True)
+        changes = difflib.unified_diff((before or "").splitlines(), after.splitlines(),
+                                      "En disco", "Propuesta", lineterm="")
+        editor.setPlainText("\n".join(changes) or "Cambios de fin de línea.")
+        layout.addWidget(editor)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Save | W.QDialogButtonBox.Cancel)
+        buttons.button(W.QDialogButtonBox.Save).setText("Guardar")
+        buttons.button(W.QDialogButtonBox.Cancel).setText("Cancelar")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return dialog.exec() == W.QDialog.Accepted
+
+    def save(self, as_copy=False):
+        if not self.check(notify=False):
+            return
+        path, before = self.path, self.original
+        try:
+            if as_copy or path is None:
+                filename, _ = W.QFileDialog.getSaveFileName(
+                    self, "Guardar configuración", str(Path.home() / "limine.conf"),
+                    options=W.QFileDialog.DontConfirmOverwrite)
+                if not filename:
+                    return
+                path = Path(filename).resolve()
+                if path == self.path:
+                    before = self.original
+                else:
+                    try:
+                        before = read(path)[0].decode("utf-8")
+                    except FileNotFoundError:
+                        before = None
+            after = str(self.config)
+            if before == after:
+                self.status.setText("El archivo ya contiene esta configuración.")
+                return
+            if not self.review(path, before, after):
+                return
+            expected = digest(before.encode("utf-8")) if before is not None else None
+            try:
+                backup = store(path, after, expected)
+            except OSError as error:
+                if error.errno not in (errno.EACCES, errno.EPERM) or expected is None:
+                    raise
+                backup = elevated("write", path, {"source": after, "digest": expected})
+            self.set_document(after, path)
+            message = f"Copia de seguridad: {backup}" if backup else "Se creó el archivo de configuración."
+            W.QMessageBox.information(self, "Configuración guardada", message)
+        except (OSError, ValueError) as error:
+            self.error(error)
+
+    def closeEvent(self, event):
+        if self.discard():
+            event.accept()
+        else:
+            event.ignore()
+
+
+def main():
+    app = W.QApplication([sys.argv[0]])
+    app.setApplicationName("Limine Editor")
+    app.setDesktopFileName("limine-editor")
+    local_icon = BASE / "assets/limine-editor.png"
+    icon = G.QIcon(str(local_icon) if local_icon.is_file() else
+                  "/usr/share/icons/hicolor/128x128/apps/limine-editor.png")
+    app.setWindowIcon(icon)
+    window = Window()
+    window.show()
+    if len(sys.argv) > 1:
+        C.QTimer.singleShot(0, lambda: window.load(sys.argv[1]))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
