@@ -98,6 +98,45 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNotNone(match, "PKGBUILD has no pkgver line")
         self.assertEqual(__version__, match.group(1))
 
+    def test_parse_color(self):
+        from limine_config import parse_color
+
+        self.assertEqual(parse_color("68DFCC"), (0x68, 0xDF, 0xCC, 255))
+        self.assertEqual(parse_color("#68dfcc"), (0x68, 0xDF, 0xCC, 255))
+        # 8-digit form: leading byte is transparency (00 opaque).
+        self.assertEqual(parse_color("00FF0000"), (0xFF, 0x00, 0x00, 255))
+        self.assertEqual(parse_color("80FF0000"), (0xFF, 0x00, 0x00, 127))
+        self.assertEqual(parse_color("FFFFFFFF"), (0xFF, 0xFF, 0xFF, 0))
+        for invalid in ("", "ZZZZZZ", "12345", "1234567", "123456789", "RRGGBB"):
+            self.assertIsNone(parse_color(invalid), invalid)
+
+    def test_default_entry_index(self):
+        config = Config("default_entry: 1\n/Linux\n    protocol: linux\n"
+                        "//Submenu\n    ///Arch\n        protocol: linux\n")
+        entries = config.entries()
+        self.assertEqual(config.default_entry_index(entries), 0)
+        config = Config("default_entry: 3\n/Linux\n    protocol: linux\n"
+                        "//Submenu\n    ///Arch\n        protocol: linux\n")
+        self.assertEqual(config.default_entry_index(), 2)
+        config = Config("default_entry: /Linux/Submenu/Arch\n/Linux\n    protocol: linux\n"
+                        "//Submenu\n    ///Arch\n        protocol: linux\n")
+        self.assertEqual(config.default_entry_index(), 2)
+        config = Config("default_entry: 9\n/Linux\n    protocol: linux\n")
+        self.assertIsNone(config.default_entry_index())
+        config = Config("default_entry: /No existe\n/Linux\n    protocol: linux\n")
+        self.assertIsNone(config.default_entry_index())
+        self.assertIsNone(Config("/Linux\n    protocol: linux\n").default_entry_index())
+
+    def test_boot_path_for_wallpaper(self):
+        from limine_config import Config as Cfg
+
+        root = Path("/tmp/boot")
+        self.assertEqual(Cfg._boot_path("boot():/limine-wallpaper.bmp", root),
+                         root / "limine-wallpaper.bmp")
+        self.assertEqual(Cfg._boot_path("/fondo.png", root), root / "fondo.png")
+        self.assertIsNone(Cfg._boot_path("guid(1234):/fondo.png", root))
+        self.assertIsNone(Cfg._boot_path("boot():", root))
+
 
 if __name__ == "__main__":
     unittest.main()
