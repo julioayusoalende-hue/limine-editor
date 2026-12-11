@@ -11,7 +11,8 @@ import sys
 
 from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
-from limine_config import Config, __version__, helper_path, parse_color
+from limine_config import (Config, __version__, apply_swatch as apply_swatch_value,
+                           helper_path, parse_color)
 from storage import digest, read, store
 
 BASE = Path(__file__).resolve().parent
@@ -40,6 +41,10 @@ FIELDS = (
     (("remember_last_entry",), "Recordar última entrada (UEFI)", "yes o no"),
     (("editor_enabled",), "Permitir edición al arrancar", "yes o no"),
 )
+# Palette shown next to the colour fields: black, white, grey, then the
+# usual hues, including the AyusOS accent (68DFCC).
+SWATCHES = ("000000", "FFFFFF", "808080", "FF0000", "FF8000", "FFFF00",
+            "2ECC71", "68DFCC", "00BFFF", "3366FF", "8000FF", "FF4D8D")
 STYLE = """
 QWidget { background: #101c20; color: #e8fff7; font-size: 13px; }
 QLabel#title { font-size: 26px; font-weight: 700; }
@@ -274,6 +279,8 @@ class Window(W.QMainWindow):
         self.tabs = W.QTabWidget()
         layout.addWidget(self.tabs, 1)
         self.fields = {}
+        self.chips = {}
+        self.swatches = {}
         self.add_settings("Apariencia", FIELDS[:7])
         self.add_settings("Comportamiento", FIELDS[7:])
         self.add_entries()
@@ -314,13 +321,14 @@ class Window(W.QMainWindow):
                 field.textEdited.connect(lambda _, k=keys: self.field_changed(k))
             field.setPlaceholderText(placeholder)
             self.fields[keys] = field
-            row = W.QHBoxLayout()
-            row.addWidget(field)
-            if placeholder in ("RRGGBB", "TTRRGGBB"):
-                self.button(row, "Elegir…", lambda k=keys: self.choose_colour(k))
             title = W.QLabel(label_text)
             title.setBuddy(field)
-            form.addRow(title, row)
+            if placeholder in ("RRGGBB", "TTRRGGBB"):
+                form.addRow(title, self.colour_cell(keys, field))
+            else:
+                row = W.QHBoxLayout()
+                row.addWidget(field)
+                form.addRow(title, row)
         if label == "Apariencia":
             preview_button = W.QPushButton("Vista previa…")
             preview_button.clicked.connect(self.show_preview)
@@ -329,6 +337,64 @@ class Window(W.QMainWindow):
             note.setObjectName("muted")
             form.addRow(note)
         self.tabs.addTab(page, label)
+
+    def colour_cell(self, keys, field):
+        """Row for a colour field: preview chip, code field, full picker,
+        and a palette of swatches below."""
+        cell = W.QWidget()
+        layout = W.QVBoxLayout(cell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        top = W.QHBoxLayout()
+        chip = W.QLabel()
+        chip.setFixedSize(28, 28)
+        chip.setStyleSheet("border: 1px solid #335259; border-radius: 4px;")
+        top.addWidget(chip)
+        top.addWidget(field, 1)
+        self.button(top, "Elegir…", lambda k=keys: self.choose_colour(k))
+        layout.addLayout(top)
+        swatches = W.QHBoxLayout()
+        self.swatches[keys] = []
+        for colour in SWATCHES:
+            swatch = W.QToolButton()
+            swatch.setFixedSize(22, 22)
+            swatch.setStyleSheet(f"background: #{colour}; border: 1px solid #335259; "
+                                 "border-radius: 4px;")
+            swatch.setToolTip(f"#{colour}")
+            swatch.clicked.connect(lambda _checked=False, k=keys, c=colour: self.apply_swatch(k, c))
+            swatches.addWidget(swatch)
+            self.swatches[keys].append((colour, swatch))
+        swatches.addStretch()
+        layout.addLayout(swatches)
+        self.chips[keys] = chip
+        return cell
+
+    def apply_swatch(self, keys, colour):
+        field = self.fields[keys]
+        if field.isReadOnly():
+            self.error("Edita las directivas repetidas en Configuración.")
+            return
+        field.setText(apply_swatch_value(field.text(), colour))
+        self.field_changed(keys)
+
+    def refresh_colours(self):
+        """Show the current colour in each chip and highlight the swatch
+        that matches it (the chip and the palette follow every edit)."""
+        for keys, chip in getattr(self, "chips", {}).items():
+            values = self.config.values(keys)
+            colour = parse_color(values[0]) if values else None
+            chip.setStyleSheet(
+                f"background: #{values[0][-6:]}; border: 1px solid #335259; border-radius: 4px;"
+                if colour else
+                "background: transparent; border: 1px solid #335259; border-radius: 4px;")
+            current = values[0][-6:].upper() if values and len(values[0].strip()) >= 6 else ""
+            for swatch_colour, button in self.swatches.get(keys, []):
+                active = swatch_colour == current
+                button.setStyleSheet(
+                    f"background: #{swatch_colour}; border: 2px solid #68dfcc; "
+                    "border-radius: 4px;" if active else
+                    f"background: #{swatch_colour}; border: 1px solid #335259; "
+                    "border-radius: 4px;")
 
     def choose_colour(self, keys):
         field = self.fields[keys]
@@ -504,6 +570,7 @@ class Window(W.QMainWindow):
         self.setWindowTitle(f"Limine Editor {__version__}" + (" *" if self.dirty() else ""))
         if getattr(self, "preview_dialog", None) is not None:
             self.preview_dialog.refresh()
+        self.refresh_colours()
 
     def discard(self):
         return not self.dirty() or W.QMessageBox.question(

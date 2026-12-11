@@ -13,6 +13,24 @@ HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
 OPTION = re.compile(r"^([ \t]*)([\w]+)([ \t]*:[ \t]*)(.*)$")
 
 
+def apply_swatch(value, swatch):
+    """Apply a palette colour to a colour field, keeping its transparency.
+
+    ``value`` is the field's current text (RRGGBB, or TTRRGGBB for the
+    terminal background); ``swatch`` is a 6-digit hex colour. An 8-digit
+    value keeps its leading transparency byte and only swaps the colour.
+    Returns the value unchanged when the swatch is not a valid colour.
+    """
+    colour = (swatch or "").strip().lstrip("#").upper()
+    hexdigits = "0123456789ABCDEF"
+    if len(colour) != 6 or any(char not in hexdigits for char in colour):
+        return value
+    current = (value or "").strip().lstrip("#")
+    if len(current) == 8 and all(char in hexdigits for char in current.upper()):
+        return current[:2].upper() + colour
+    return colour
+
+
 def parse_color(value):
     """Parse a Limine RRGGBB (or TTRRGGBB) colour into (red, green, blue, alpha).
 
