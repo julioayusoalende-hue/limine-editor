@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>limine-editor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Limine Editor</name>
+  <summary>Edit the Limine boot menu</summary>
+  <summary xml:lang="es">Edita el menú de arranque de Limine</summary>
+  <description>
+    <p>Edit Limine boot entries and appearance from a desktop application, with a change review and a backup before replacing the configuration.</p>
+    <p xml:lang="es">Edita las entradas y la apariencia del menú de arranque de Limine desde una aplicación de escritorio, con revisión de cambios y copia de seguridad antes de sustituir la configuración.</p>
+  </description>
+  <launchable type="desktop-id">limine-editor.desktop</launchable>
+  <url type="homepage">https://github.com/julioayusoalende-hue/limine-editor</url>
+  <developer>
+    <name>Julio Ayuso</name>
+  </developer>
+  <categories>
+    <category>System</category>
+  </categories>
+</component>
