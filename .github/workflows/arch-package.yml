@@ -53,19 +53,23 @@ jobs:
           cd /tmp/appimage-tools
           curl -sL -o linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           curl -sL -o linuxdeploy-plugin-qt.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-          chmod +x linuxdeploy.AppImage linuxdeploy-plugin-qt.AppImage
+          curl -sL -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x linuxdeploy.AppImage linuxdeploy-plugin-qt.AppImage appimagetool.AppImage
           ./linuxdeploy.AppImage --appimage-extract >/dev/null
           mv squashfs-root linuxdeploy-root
           ./linuxdeploy-plugin-qt.AppImage --appimage-extract >/dev/null
           mv squashfs-root linuxdeploy-plugin-qt-root
+          ./appimagetool.AppImage --appimage-extract >/dev/null
+          mv squashfs-root appimagetool-root
       - name: Build AppImage
         env:
           LINUXDEPLOY: /tmp/appimage-tools/linuxdeploy-root/usr/bin/linuxdeploy
           LINUXDEPLOY_PLUGIN_QT: /tmp/appimage-tools/linuxdeploy-plugin-qt-root/usr/bin/linuxdeploy-plugin-qt
+          APPIMAGETOOL: /tmp/appimage-tools/appimagetool-root/usr/bin/appimagetool
         run: |
-          export PATH="/tmp/appimage-tools/linuxdeploy-root/usr/bin:/tmp/appimage-tools/linuxdeploy-plugin-qt-root/usr/bin:$PATH"
+          export PATH="/tmp/appimage-tools/linuxdeploy-root/usr/bin:/tmp/appimage-tools/linuxdeploy-plugin-qt-root/usr/bin:/tmp/appimage-tools/appimagetool-root/usr/bin:$PATH"
           bash packaging/build-appimage.sh
-          ls -l dist/*.AppImage
+          ls -l dist/*.AppImage dist/*.zsync
       - name: Smoke test
         run: |
           set -euo pipefail
@@ -118,13 +122,13 @@ jobs:
           version="${tag#v}"
           packages=(dist/limine-editor-*.pkg.tar.zst)
           images=(dist/limine-editor-*-x86_64.AppImage)
-          zsyncs=(dist/limine-editor-*-x86_64.AppImage.zsync)
+          zsyncs=(dist/limine-editor-x86_64.AppImage.zsync)
           [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]]
           [[ "${packages[0]}" == "dist/limine-editor-$version-"*.pkg.tar.zst ]]
           [[ ${#images[@]} == 1 && -f "${images[0]}" ]]
           [[ "${images[0]}" == "dist/limine-editor-$version-x86_64.AppImage" ]]
           [[ ${#zsyncs[@]} == 1 && -f "${zsyncs[0]}" ]]
-          [[ "${zsyncs[0]}" == "dist/limine-editor-$version-x86_64.AppImage.zsync" ]]
+          [[ "${zsyncs[0]}" == "dist/limine-editor-x86_64.AppImage.zsync" ]]
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" "${packages[0]}" "${images[0]}" "${zsyncs[0]}" dist/SHA256SUMS dist/SHA256SUMS.sig --repo "$GITHUB_REPOSITORY"
           else
