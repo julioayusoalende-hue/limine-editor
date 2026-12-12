@@ -4,6 +4,8 @@ Editor de escritorio en español para los archivos `limine.conf` de Limine. La
 interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
 de AyusOS Rolling.
 
+![Pestaña Apariencia de Limine Editor, con la paleta de colores junto a los códigos hexadecimales](docs/screenshots/apariencia.png)
+
 - **Apariencia** permite editar el título, sus colores, los fondos y la resolución.
   Cada color tiene su código hexadecimal, una paleta de muestras para elegir
   rápido y el selector completo; el fondo del texto conserva su transparencia
@@ -14,6 +16,14 @@ de AyusOS Rolling.
   entradas de primer nivel, editar bloques y mover o eliminar ramas completas.
 - **Configuración** permite editar el texto, incluidas las macros, directivas
   adicionales y cabeceras de submenús.
+
+![Pestaña Entradas, con las entradas y submenús como árbol](docs/screenshots/entradas.png)
+
+*Entradas y submenús como árbol, con su protocolo.*
+
+![Vista previa del menú de arranque con los valores actuales](docs/screenshots/vista-previa.png)
+
+*Vista previa en vivo de cómo quedaría el menú de arranque.*
 
 Usa **Buscar en el sistema** para seleccionar un archivo en las ubicaciones
 habituales o **Abrir** para elegirlo manualmente. El editor propone ubicaciones
