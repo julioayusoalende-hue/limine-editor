@@ -285,3 +285,40 @@ class NewWarningsTests(unittest.TestCase):
         uki_entry = next(item for item in found if item["protocol"] == "efi")
         self.assertEqual(uki_entry["path"], "boot():/EFI/Linux/ayusos-rolling.efi")
         self.assertEqual(uki_entry["module_path"], [])
+
+
+class MoveBranchTests(unittest.TestCase):
+    SRC = ("/AyusOS\n//Linux\n        protocol: linux\n"
+           "//LTS\n        protocol: linux\n/Windows\n    protocol: efi\n")
+
+    def test_move_into_submenu_adjusts_depth(self):
+        config = Config(self.SRC)
+        entries = config.entries()
+        config.move_branch(entries[-1], config.branch_end(entries[0]), 2)
+        self.assertEqual([(e.title, e.depth) for e in config.entries()],
+                         [("AyusOS", 1), ("Linux", 2), ("LTS", 2),
+                          ("Windows", 2)])
+        self.assertIn("//Windows\n        protocol: efi", str(config))
+
+    def test_move_out_to_top_level(self):
+        config = Config(self.SRC)
+        entries = config.entries()
+        config.move_branch(entries[1], len(config.lines), 1)
+        self.assertEqual([(e.title, e.depth) for e in config.entries()],
+                         [("AyusOS", 1), ("LTS", 2), ("Windows", 1),
+                          ("Linux", 1)])
+        self.assertIn("/Linux\n    protocol: linux", str(config))
+
+
+class SecureBootTests(unittest.TestCase):
+    def test_reads_efivar(self):
+        import tempfile
+        from limine_config import secure_boot_enabled
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(
+                b"\x07\x00\x00\x00\x01")
+            self.assertTrue(secure_boot_enabled(tmp))
+            Path(tmp, "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(
+                b"\x07\x00\x00\x00\x00")
+            self.assertFalse(secure_boot_enabled(tmp))
+        self.assertFalse(secure_boot_enabled("/nonexistent"))

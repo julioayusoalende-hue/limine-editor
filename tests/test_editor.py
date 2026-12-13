@@ -145,3 +145,45 @@ class TreeActionTests(WindowBehaviourTests):
             self.assertEqual(window.config.values(("default_entry",)),
                              ["AyusOS/Linux (copia)"])
             self.assertEqual(window.config.default_entry_index(), 2)
+
+
+@unittest.skipUnless(limine_editor, "PyQt5 no está instalado")
+class HistoryAndThemeTests(WindowBehaviourTests):
+    def test_undo_redo_round_trip(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self.make_window(tmp)
+            before = str(window.config)
+            window.config.set_values(("timeout",), ["9"])
+            window.update_status()
+            window.undo()  # commits the pending snapshot first
+            self.assertEqual(str(window.config), before)
+            window.redo()
+            self.assertEqual(window.config.values(("timeout",)), ["9"])
+
+    def test_apply_theme_sets_colours(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self.make_window(tmp)
+            window.theme_box.setCurrentIndex(0)  # AyusOS
+            window.apply_theme()
+            self.assertEqual(window.config.values(("term_foreground_bright",)),
+                             ["68DFCC"])
+            self.assertEqual(window.config.values(("term_margin",)), ["24"])
+
+    def test_drop_moves_branch(self):
+        import tempfile
+        from PyQt5 import QtWidgets as W
+        with tempfile.TemporaryDirectory() as tmp:
+            boot = Path(tmp) / "boot"; boot.mkdir()
+            conf = boot / "limine.conf"
+            conf.write_text("/AyusOS\n//Linux\n        protocol: linux\n"
+                            "/Windows\n    protocol: efi\n")
+            window = self.make_window(tmp)
+            window.load(str(conf))
+            entries = window.config.entries()
+            window.handle_drop(entries[-1], entries[0],
+                               W.QAbstractItemView.OnItem)
+            self.assertEqual([(e.title, e.depth)
+                              for e in window.config.entries()],
+                             [("AyusOS", 1), ("Linux", 2), ("Windows", 2)])
