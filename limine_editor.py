@@ -634,9 +634,11 @@ class Window(W.QMainWindow):
         footer.addWidget(self.status, 1)
         self.language_box = W.QComboBox()
         self.language_box.setMaximumWidth(150)
-        self.language_box.addItems(["Automático / Auto", "Español", "English"])
+        self.language_box.addItems(
+            ["Automático / Auto", "Español", "English", "Français", "Deutsch"])
         current = self.settings.value("language", "auto", type=str)
-        self.language_box.setCurrentIndex({"auto": 0, "es": 1, "en": 2}.get(current, 0))
+        self.language_box.setCurrentIndex(
+            {"auto": 0, "es": 1, "en": 2, "fr": 3, "de": 4}.get(current, 0))
         self.language_box.setToolTip(tr("Idioma"))
         self.language_box.currentIndexChanged.connect(self._language_changed)
         footer.addWidget(self.language_box)
@@ -665,7 +667,7 @@ class Window(W.QMainWindow):
         self.set_document(DEMO)
 
     def _language_changed(self, index):
-        self.settings.setValue("language", ("auto", "es", "en")[index])
+        self.settings.setValue("language", ("auto", "es", "en", "fr", "de")[index])
         W.QMessageBox.information(self, tr("Idioma"),
             tr("El idioma se aplicará al reiniciar Limine Editor."))
 
@@ -686,6 +688,8 @@ class Window(W.QMainWindow):
             self.theme_box.addItems([tr(name) for name in THEMES])
             theme_row.addWidget(self.theme_box, 1)
             self.button(theme_row, tr("Aplicar tema"), self.apply_theme)
+            self.button(theme_row, tr("Exportar tema…"), self.export_theme)
+            self.button(theme_row, tr("Importar tema…"), self.import_theme)
             form.addRow(W.QLabel(tr("Tema")), theme_row)
         for keys, label_text, placeholder in fields:
             if keys[0] == "wallpaper":
@@ -871,6 +875,79 @@ class Window(W.QMainWindow):
         self.refresh_tab(self.tabs.currentIndex())
         self.update_status()
 
+    def export_theme(self):
+        theme = {}
+        for keys, _, _ in APPEARANCE_FIELDS:
+            values = self.config.values(keys)
+            if values:
+                theme[keys[0]] = values[0]
+        filename, _ = W.QFileDialog.getSaveFileName(
+            self, tr("Exportar tema…"), "limine-tema.json", "JSON (*.json)")
+        if not filename:
+            return
+        try:
+            Path(filename).write_text(
+                json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
+        except OSError as error:
+            self.error(str(error))
+            return
+        self.status.setText(tr("Tema exportado a {path}.").format(path=filename))
+
+    def import_theme(self):
+        filename, _ = W.QFileDialog.getOpenFileName(
+            self, tr("Importar tema…"), "", "JSON (*.json)")
+        if not filename:
+            return
+        try:
+            theme = json.loads(Path(filename).read_text())
+        except (OSError, ValueError):
+            theme = None
+        allowed = {keys[0] for keys, _, _ in APPEARANCE_FIELDS}
+        if not isinstance(theme, dict) or not theme or \
+                not set(theme) <= allowed or \
+                not all(isinstance(value, str) for value in theme.values()):
+            self.error(tr("El archivo no contiene un tema válido."))
+            return
+        for key, value in theme.items():
+            self.config.set_values((key,), [value])
+        self.refresh_tab(self.tabs.currentIndex())
+        self.update_status()
+        self.status.setText(tr("Tema importado desde {path}.").format(path=filename))
+
+    def entry_context_menu(self, position):
+        item = self.tree.itemAt(position)
+        if item is not None:
+            self.tree.setCurrentItem(item)
+        menu = W.QMenu(self)
+        actions = [
+            (tr("Editar…"), self.edit_entry),
+            (tr("Añadir subentrada…"), lambda: self.edit_entry(new=True, sub=True)),
+            (tr("Duplicar"), self.duplicate_entry),
+            (tr("Predeterminada"), self.mark_default),
+            (tr("Subir"), lambda: self.move_entry(-1)),
+            (tr("Bajar"), lambda: self.move_entry(1)),
+            (tr("Eliminar…"), self.delete_entry),
+        ]
+        for label, handler in actions:
+            action = menu.addAction(label)
+            action.setEnabled(item is not None)
+            action.triggered.connect(handler)
+        menu.exec(self.tree.viewport().mapToGlobal(position))
+
+    def filter_entries(self, text):
+        needle = text.strip().lower()
+        def visit(item):
+            matches = needle in item.text(0).lower()
+            child_matches = False
+            for index in range(item.childCount()):
+                child_matches = visit(item.child(index)) or child_matches
+            item.setHidden(bool(needle) and not (matches or child_matches))
+            if needle and child_matches:
+                item.setExpanded(True)
+            return matches or child_matches
+        for index in range(self.tree.topLevelItemCount()):
+            visit(self.tree.topLevelItem(index))
+
     def _toggle_preview(self, shown):
         self.preview_panel.setVisible(shown)
         if shown:
@@ -979,6 +1056,13 @@ class Window(W.QMainWindow):
         self.tree.setHeaderLabels([tr("Entrada del menú"), tr("Protocolo")])
         self.tree.header().setSectionResizeMode(0, W.QHeaderView.Stretch)
         self.tree.itemDoubleClicked.connect(lambda *_: self.edit_entry())
+        self.tree.setContextMenuPolicy(C.Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.entry_context_menu)
+        self.entry_search = W.QLineEdit()
+        self.entry_search.setPlaceholderText(tr("Buscar entrada…"))
+        self.entry_search.setClearButtonEnabled(True)
+        self.entry_search.textChanged.connect(self.filter_entries)
+        layout.addWidget(self.entry_search)
         layout.addWidget(self.tree, 1)
         buttons = W.QHBoxLayout()
         self.button(buttons, tr("Añadir…"), lambda: self.edit_entry(new=True))
@@ -1445,7 +1529,8 @@ def main():
     settings = C.QSettings("AyusOS", "Limine Editor")
     choice = settings.value("language", "auto", type=str)
     if choice == "auto":
-        choice = "es" if C.QLocale.system().language() == C.QLocale.Spanish else "en"
+        choice = {C.QLocale.Spanish: "es", C.QLocale.French: "fr",
+                  C.QLocale.German: "de"}.get(C.QLocale.system().language(), "en")
     set_language(choice)
     app.setApplicationName("Limine Editor")
     app.setDesktopFileName("limine-editor")

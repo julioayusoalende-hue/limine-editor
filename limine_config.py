@@ -9,7 +9,7 @@ from i18n import tr
 # Application version, shown in the window title. Bump it together with
 # packaging/build.sh, packaging/PKGBUILD, packaging/limine-editor.spec
 # and README.md when cutting a release.
-__version__ = "0.1.8"
+__version__ = "0.1.9"
 
 HEADER = re.compile(r"^[ \t]*(/+)(\+?)(.*)$")
 OPTION = re.compile(r"^([ \t]*)([\w]+)([ \t]*:[ \t]*)(.*)$")
@@ -259,7 +259,8 @@ class Config:
             errors.append(tr("La configuración contiene caracteres nulos."))
         return errors
 
-    def warnings(self, boot_root=None, uuid_dir="/dev/disk/by-uuid"):
+    def warnings(self, boot_root=None, uuid_dir="/dev/disk/by-uuid",
+                 partuuid_dir="/dev/disk/by-partuuid"):
         """Non-blocking warnings: default_entry and boot files.
 
         These never block a save: the file may belong to another machine or
@@ -273,7 +274,7 @@ class Config:
             found.extend(self._default_entry_warnings(value, entries))
         found.extend(self._duplicate_title_warnings(entries))
         if boot_root is not None:
-            found.extend(self._root_uuid_warnings(uuid_dir))
+            found.extend(self._root_uuid_warnings(uuid_dir, partuuid_dir))
         if boot_root is not None:
             root = Path(boot_root)
             for _, match in self.options(
@@ -305,24 +306,32 @@ class Config:
                                     title=title, count=count))
         return found
 
-    def _root_uuid_warnings(self, uuid_dir):
-        """root=UUID= in a cmdline should name a filesystem of this machine.
+    def _root_uuid_warnings(self, uuid_dir, partuuid_dir="/dev/disk/by-partuuid"):
+        """root=/resume= identifiers in a cmdline should exist on this machine.
 
-        Skipped when the by-uuid directory is unavailable, so a config for
-        another machine only warns where the check can actually run.
+        Checks root=UUID= and resume=UUID= against by-uuid and
+        root=PARTUUID= against by-partuuid. Skipped per directory when it
+        is unavailable, so a config for another machine only warns where
+        the check can actually run.
         """
         found = []
-        directory = Path(uuid_dir)
-        if not directory.is_dir():
-            return found
-        known = {child.name.lower() for child in directory.iterdir()}
+        known = {}
+        for kind, directory in (("uuid", uuid_dir), ("partuuid", partuuid_dir)):
+            path = Path(directory)
+            known[kind] = ({child.name.lower() for child in path.iterdir()}
+                           if path.is_dir() else None)
         for _, match in self.options(("cmdline",)):
             for token in match[4].split():
-                if token.lower().startswith("root=uuid="):
-                    uuid = token[len("root=uuid="):].strip("\"'")
-                    if uuid and uuid.lower() not in known:
-                        found.append(tr("cmdline: root=UUID={uuid} no existe "
-                                        "en este equipo.").format(uuid=uuid))
+                lowered = token.lower()
+                for prefix, kind in (("root=uuid=", "uuid"),
+                                     ("resume=uuid=", "uuid"),
+                                     ("root=partuuid=", "partuuid")):
+                    if lowered.startswith(prefix) and known[kind] is not None:
+                        value = token[len(prefix):].strip("\"'")
+                        if value and value.lower() not in known[kind]:
+                            found.append(tr(
+                                "cmdline: {token} no existe en este equipo."
+                            ).format(token=token))
         return found
 
     @staticmethod
@@ -502,6 +511,48 @@ def detect_kernels(root):
                       "path": f"boot():/{name}", "module_path": modules})
     # Unified kernel images live in EFI/Linux and boot through the efi
     # protocol; the kernel and initramfs travel inside the image.
+    # Kernel directories (limine-entry-tool keeps one per machine-id) and
+    # snapshot trees (limine-snapper) hold a kernel plus its initramfs in
+    # a subdirectory of the boot partition.
+    candidates = []
+    try:
+        children = sorted(child for child in root.iterdir() if child.is_dir())
+    except OSError:
+        children = []
+    for child in children:
+        if child.name.lower() in ("efi", "limine", "grub", "loader"):
+            continue
+        candidates.append(child)
+        if child.name.lower() in ("snapshots", "@snapshots", ".snapshots"):
+            try:
+                candidates.extend(sorted(
+                    sub / "snapshot" / "boot" for sub in child.iterdir()
+                    if (sub / "snapshot" / "boot").is_dir()))
+            except OSError:
+                pass
+    for directory in candidates:
+        try:
+            names = sorted(child.name for child in directory.iterdir()
+                           if child.is_file())
+        except OSError:
+            continue
+        kernels = [name for name in names
+                   if name.startswith("vmlinuz") or name == "linux"]
+        initrds = [name for name in names
+                   if name.startswith(("initramfs", "initrd"))]
+        if not kernels or not initrds:
+            continue
+        relative = directory.relative_to(root).as_posix()
+        label = directory.name
+        if len(label) == 32 and all(c in "0123456789abcdef" for c in label):
+            label = "Snapshot " + label[:8]
+        elif "snapshot" in relative.lower():
+            label = "Snapshot " + directory.parent.parent.name
+        found.append({
+            "title": label, "protocol": "linux",
+            "path": f"boot():/{relative}/{kernels[0]}",
+            "module_path": [f"boot():/{relative}/{name}" for name in initrds],
+        })
     uki_dir = root / "EFI" / "Linux"
     try:
         images = sorted(child.name for child in uki_dir.iterdir()
