@@ -14,7 +14,7 @@ source_name=limine-editor-$version
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p dist "$work/$source_name/packaging"
-cp -r assets LICENSE README.md limine_editor.py limine_config.py storage.py "$work/$source_name/"
+cp -r assets LICENSE README.md limine_editor.py limine_config.py storage.py i18n.py "$work/$source_name/"
 cp packaging/install-files.sh packaging/limine-editor "$work/$source_name/packaging/"
 tar -czf "$work/$source_name.tar.gz" -C "$work" "$source_name"
 

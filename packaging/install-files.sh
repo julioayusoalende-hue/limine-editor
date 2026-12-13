@@ -2,7 +2,7 @@
 set -eu
 dest=${1:?Indica el directorio de instalación}
 install -Dm755 packaging/limine-editor "$dest/usr/bin/limine-editor"
-for file in limine_editor.py limine_config.py; do
+for file in limine_editor.py limine_config.py i18n.py; do
     install -Dm644 "$file" "$dest/usr/share/limine-editor/$file"
 done
 # storage.py is the privileged helper: pkexec runs it directly through its

@@ -55,7 +55,7 @@ mkdir -p dist "$appdir/usr/bin" "$appdir/usr/share/limine-editor" \
     "$appdir/usr/lib/python3/dist-packages"
 
 # Application files.
-cp limine_editor.py limine_config.py storage.py "$appdir/usr/share/limine-editor/"
+cp limine_editor.py limine_config.py storage.py i18n.py "$appdir/usr/share/limine-editor/"
 cp assets/io.github.julioayusoalende_hue.limine-editor.desktop "$appdir/usr/share/applications/"
 cp assets/io.github.julioayusoalende_hue.limine-editor.metainfo.xml "$appdir/usr/share/metainfo/"
 cp assets/limine-editor.svg "$appdir/usr/share/icons/hicolor/scalable/apps/"
