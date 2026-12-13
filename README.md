@@ -25,9 +25,11 @@ de AyusOS Rolling.
 
 *Vista previa en vivo de cómo quedaría el menú de arranque.*
 
-Usa **Buscar en el sistema** para seleccionar un archivo en las ubicaciones
-habituales o **Abrir** para elegirlo manualmente. El editor propone ubicaciones
-y el usuario identifica el archivo activo. Al guardar se muestra un diff y, si
+Al abrirse, el editor busca `limine.conf` en las ubicaciones habituales y lo
+carga automáticamente para editarlo directamente; la ruta cargada se muestra
+bajo el título. Usa **Buscar en el sistema** para elegir otra configuración de
+las encontradas o **Abrir** para seleccionarla manualmente. Si no se encuentra
+ninguna, se muestra una configuración de ejemplo. Al guardar se muestra un diff y, si
 se reemplaza un archivo, se crea una copia `limine.conf.<fecha UTC>.bak` en la
 misma carpeta; se conservan las 5 copias más recientes. El guardado rechaza
 archivos que hayan cambiado desde su apertura. Con el paquete instalado, la

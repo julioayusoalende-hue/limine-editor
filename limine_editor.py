@@ -612,15 +612,34 @@ class Window(W.QMainWindow):
         if not self.discard():
             return
         try:
-            path = Path(filename).absolute()
-            try:
-                path = path.resolve(strict=True)
-                source = read(path)[0].decode("utf-8")
-            except PermissionError:
-                source = elevated("read", path)
+            source, path = self._read(filename)
             self.set_document(source, path)
         except (OSError, ValueError) as error:
             self.error(error)
+
+    def _read(self, filename):
+        path = Path(filename).absolute().resolve(strict=True)
+        try:
+            return read(path)[0].decode("utf-8"), path
+        except PermissionError:
+            return elevated("read", path), path
+
+    def load_system(self):
+        """Load the system limine.conf from the usual locations, if any.
+
+        Runs once at startup so the editor opens on the real configuration,
+        ready to edit. When none is found, or it cannot be read, the example
+        document stays and the reason shows in the status bar.
+        """
+        choices = preferred_files()
+        if not choices:
+            return
+        try:
+            source, path = self._read(choices[0])
+        except (OSError, ValueError) as error:
+            self.status.setText(f"No se pudo leer {choices[0]}: {error}")
+            return
+        self.set_document(source, path)
 
     def boot_root(self, path=None):
         """Local directory standing for the boot drive of ``path``.
@@ -761,6 +780,8 @@ def main():
     window.show()
     if len(sys.argv) > 1:
         C.QTimer.singleShot(0, lambda: window.load(sys.argv[1]))
+    else:
+        C.QTimer.singleShot(0, window.load_system)
     return app.exec()
 
 
