@@ -110,6 +110,43 @@ class Config:
         matched = self._resolve_entry_path(text, entries)
         return entries.index(matched) if matched is not None else None
 
+    def entry_path(self, entry):
+        """default_entry path for ``entry``: titles joined by slashes.
+
+        Literal slashes and hashes in titles are escaped, and a trailing
+        #N marks the (N+1)th sibling sharing the same title, matching the
+        syntax _resolve_entry_path parses.
+        """
+        entries = self.entries()
+        chain = []
+        depth = entry.depth
+        for item in reversed(entries[:entries.index(entry) + 1]):
+            if item.depth == depth:
+                chain.append(item)
+                depth -= 1
+                if depth == 0:
+                    break
+        parts = []
+        for item in reversed(chain):
+            siblings = self._siblings(item, entries)
+            same = [sib for sib in siblings if sib.title == item.title]
+            title = item.title.replace("\\", "\\\\").replace("/", "\\/").replace("#", "\\#")
+            if len(same) > 1 and same.index(item) > 0:
+                title += f"#{same.index(item)}"
+            parts.append(title)
+        return "/".join(parts)
+
+    def _siblings(self, entry, entries):
+        siblings = []
+        for item in entries:
+            if item.depth < entry.depth:
+                if item.start > entry.start:
+                    break
+                siblings.clear()
+            elif item.depth == entry.depth:
+                siblings.append(item)
+        return siblings
+
     def options(self, keys, start=0, end=None):
         for index in range(start, len(self.lines) if end is None else end):
             match = OPTION.fullmatch(self.lines[index].rstrip("\r\n"))
@@ -193,7 +230,7 @@ class Config:
             errors.append(tr("La configuración contiene caracteres nulos."))
         return errors
 
-    def warnings(self, boot_root=None):
+    def warnings(self, boot_root=None, uuid_dir="/dev/disk/by-uuid"):
         """Non-blocking warnings: default_entry and boot files.
 
         These never block a save: the file may belong to another machine or
@@ -205,6 +242,9 @@ class Config:
         entries = self.entries()
         for value in self.values(("default_entry",)):
             found.extend(self._default_entry_warnings(value, entries))
+        found.extend(self._duplicate_title_warnings(entries))
+        if boot_root is not None:
+            found.extend(self._root_uuid_warnings(uuid_dir))
         if boot_root is not None:
             root = Path(boot_root)
             for _, match in self.options(
@@ -215,6 +255,45 @@ class Config:
                 target = self._boot_path(value, root)
                 if target is not None and not target.exists():
                     found.append(tr("{key}: «{value}» no se encontró en la partición de arranque.").format(key=match[2], value=value))
+        return found
+
+    def _duplicate_title_warnings(self, entries):
+        """Same title twice among siblings makes default_entry ambiguous."""
+        found = []
+        parents = {}
+        seen = {}
+        for entry in entries:
+            parent = parents.get(entry.depth - 1)
+            key = (parent.start if parent else None, entry.title)
+            seen[key] = seen.get(key, 0) + 1
+            parents = {depth: item for depth, item in parents.items()
+                       if depth < entry.depth}
+            parents[entry.depth] = entry
+        for (_, title), count in seen.items():
+            if count > 1 and title:
+                found.append(tr("Título duplicado: «{title}» aparece {count} "
+                                "veces en el mismo nivel.").format(
+                                    title=title, count=count))
+        return found
+
+    def _root_uuid_warnings(self, uuid_dir):
+        """root=UUID= in a cmdline should name a filesystem of this machine.
+
+        Skipped when the by-uuid directory is unavailable, so a config for
+        another machine only warns where the check can actually run.
+        """
+        found = []
+        directory = Path(uuid_dir)
+        if not directory.is_dir():
+            return found
+        known = {child.name.lower() for child in directory.iterdir()}
+        for _, match in self.options(("cmdline",)):
+            for token in match[4].split():
+                if token.lower().startswith("root=uuid="):
+                    uuid = token[len("root=uuid="):].strip("\"'")
+                    if uuid and uuid.lower() not in known:
+                        found.append(tr("cmdline: root=UUID={uuid} no existe "
+                                        "en este equipo.").format(uuid=uuid))
         return found
 
     @staticmethod
@@ -390,6 +469,18 @@ def detect_kernels(root):
             if candidate in names:
                 modules.append(f"boot():/{candidate}")
                 break
-        found.append({"title": title, "path": f"boot():/{name}",
-                      "module_path": modules})
+        found.append({"title": title, "protocol": "linux",
+                      "path": f"boot():/{name}", "module_path": modules})
+    # Unified kernel images live in EFI/Linux and boot through the efi
+    # protocol; the kernel and initramfs travel inside the image.
+    uki_dir = root / "EFI" / "Linux"
+    try:
+        images = sorted(child.name for child in uki_dir.iterdir()
+                        if child.is_file() and child.suffix.lower() == ".efi")
+    except OSError:
+        images = []
+    for name in images:
+        title = Path(name).stem.replace("-", " ").replace("_", " ").title()
+        found.append({"title": title, "protocol": "efi",
+                      "path": f"boot():/EFI/Linux/{name}", "module_path": []})
     return found

@@ -124,6 +124,25 @@ def current_cmdline():
                     if not part.startswith(("BOOT_IMAGE=", "initrd=")))
 
 
+def pick_boot_file(window, parent):
+    """Choose a file on the boot drive; returns a boot(): path or None."""
+    root = window.boot_root()
+    start = str(root) if root else "/boot"
+    filename, _ = W.QFileDialog.getOpenFileName(
+        parent, tr("Seleccionar archivo de arranque"), start,
+        tr("Todos los archivos (*)"))
+    if not filename:
+        return None
+    path = Path(filename)
+    if root is not None:
+        try:
+            relative = path.resolve().relative_to(Path(root).resolve())
+        except ValueError:
+            return str(path)
+        return "boot():/" + relative.as_posix()
+    return str(path)
+
+
 def text_editor(read_only=False):
     editor = W.QPlainTextEdit()
     editor.setReadOnly(read_only)
@@ -388,10 +407,10 @@ class EntryDialog(W.QDialog):
             return
         kernel = self.detected[index - 1]
         self.title.setText(kernel["title"])
-        self.protocol.setCurrentText("linux")
+        self.protocol.setCurrentText(kernel.get("protocol", "linux"))
         self.path.setText(kernel["path"])
         self.modules.setPlainText("\n".join(kernel["module_path"]))
-        if not self.cmdline.text().strip():
+        if kernel.get("protocol", "linux") == "linux" and not self.cmdline.text().strip():
             self.cmdline.setText(current_cmdline())
 
     def _with_picker(self, widget, label, handler):
@@ -403,20 +422,7 @@ class EntryDialog(W.QDialog):
         return row
 
     def _pick(self):
-        root = self.window.boot_root()
-        start = str(root) if root else "/boot"
-        filename, _ = W.QFileDialog.getOpenFileName(
-            self, tr("Seleccionar archivo de arranque"), start, tr("Todos los archivos (*)"))
-        if not filename:
-            return None
-        path = Path(filename)
-        if root is not None:
-            try:
-                relative = path.resolve().relative_to(Path(root).resolve())
-            except ValueError:
-                return str(path)
-            return "boot():/" + relative.as_posix()
-        return str(path)
+        return pick_boot_file(self.window, self)
 
     def _pick_path(self):
         value = self._pick()
@@ -620,6 +626,8 @@ class Window(W.QMainWindow):
             title.setBuddy(field)
             if placeholder in ("RRGGBB", "TTRRGGBB"):
                 form.addRow(title, self.colour_cell(keys, field))
+            elif keys[0] == "wallpaper":
+                form.addRow(title, self.wallpaper_cell(field))
             else:
                 row = W.QHBoxLayout()
                 row.addWidget(field)
@@ -636,6 +644,55 @@ class Window(W.QMainWindow):
         scroll.setFrameShape(W.QFrame.NoFrame)
         scroll.setWidget(page)
         self.tabs.addTab(scroll, tr(label))
+
+    def wallpaper_cell(self, field):
+        """Wallpaper field with a boot-partition picker and a thumbnail."""
+        cell = W.QWidget()
+        layout = W.QVBoxLayout(cell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        top = W.QHBoxLayout()
+        top.addWidget(field, 1)
+        self.button(top, tr("Examinar…"), self._pick_wallpaper)
+        layout.addLayout(top)
+        self.wallpaper_thumb = W.QLabel()
+        self.wallpaper_thumb.setMaximumHeight(110)
+        layout.addWidget(self.wallpaper_thumb)
+        return cell
+
+    def _pick_wallpaper(self):
+        value = pick_boot_file(self, self)
+        if not value:
+            return
+        field = self.fields[("wallpaper",)]
+        lines = [line for line in field.toPlainText().splitlines() if line.strip()]
+        if lines:
+            lines[0] = value
+        else:
+            lines = [value]
+        field.setPlainText("\n".join(lines))
+        self.field_changed(("wallpaper",))
+
+    def refresh_wallpaper_thumb(self):
+        thumb = getattr(self, "wallpaper_thumb", None)
+        if thumb is None:
+            return
+        values = self.config.values(("wallpaper",))
+        pixmap = None
+        if values:
+            root = self.boot_root()
+            target = Config._boot_path(values[0], root) if root else None
+            if target is not None and target.is_file():
+                loaded = G.QPixmap(str(target))
+                if not loaded.isNull():
+                    pixmap = loaded.scaledToWidth(
+                        220, C.Qt.SmoothTransformation)
+        if pixmap is None:
+            thumb.clear()
+            thumb.hide()
+        else:
+            thumb.setPixmap(pixmap)
+            thumb.show()
 
     def colour_cell(self, keys, field):
         """Row for a colour field: preview chip, code field, full picker,
@@ -720,7 +777,11 @@ class Window(W.QMainWindow):
         layout.addWidget(self.tree, 1)
         buttons = W.QHBoxLayout()
         self.button(buttons, tr("Añadir…"), lambda: self.edit_entry(new=True))
+        self.button(buttons, tr("Añadir subentrada…"),
+                    lambda: self.edit_entry(new=True, sub=True))
         self.button(buttons, tr("Editar…"), self.edit_entry)
+        self.button(buttons, tr("Duplicar"), self.duplicate_entry)
+        self.button(buttons, tr("Predeterminada"), self.mark_default)
         self.button(buttons, tr("Subir"), lambda: self.move_entry(-1))
         self.button(buttons, tr("Bajar"), lambda: self.move_entry(1))
         self.button(buttons, tr("Eliminar…"), self.delete_entry)
@@ -735,29 +796,48 @@ class Window(W.QMainWindow):
     def rebuild_tree(self, selected):
         self.tree.clear()
         parents = {}
-        for entry in self.config.entries():
+        entries = self.config.entries()
+        default = self.config.default_entry_index(entries)
+        for index, entry in enumerate(entries):
             protocol = next((match[4] for _, match in self.config.options(
                 ("protocol",), entry.start + 1, entry.end
             )), "")
             parent = parents.get(entry.depth - 1, self.tree)
             item = W.QTreeWidgetItem(parent, [entry.title, protocol])
             item.setData(0, C.Qt.UserRole, entry)
+            if index == default:
+                font = item.font(0)
+                font.setBold(True)
+                item.setFont(0, font)
+                item.setToolTip(0, tr("Entrada predeterminada"))
             parents = {depth: node for depth, node in parents.items() if depth < entry.depth}
             parents[entry.depth] = item
             if selected == entry.start:
                 self.tree.setCurrentItem(item)
         self.tree.expandAll()
 
-    def edit_entry(self, new=False):
+    def edit_entry(self, new=False, sub=False):
         entry = self.selection()
         if not new and entry is None:
             return
+        if new and sub and entry is None:
+            self.error(tr("Selecciona primero una entrada."))
+            return
         if new:
-            start = end = len(self.config.lines)
-            depth = 1
+            if sub:
+                start = end = self.config.branch_end(entry)
+                depth = entry.depth + 1
+                parent = parse_entry(self.config.lines[entry.start:entry.end])
+                header_indent = parent["header_indent"] + "    "
+                indent = parent["indent"] + "    "
+            else:
+                start = end = len(self.config.lines)
+                depth = 1
+                header_indent = ""
+                indent = "    "
             parsed = {
-                "title": tr("Nueva entrada"), "plus": "", "header_indent": "",
-                "indent": "    ",
+                "title": tr("Nueva entrada"), "plus": "",
+                "header_indent": header_indent, "indent": indent,
                 "fields": {"protocol": ["linux"], "path": ["boot():/vmlinuz-linux"],
                            "module_path": [], "cmdline": []},
                 "other": [],
@@ -784,6 +864,39 @@ class Window(W.QMainWindow):
             self.config.replace(entry.start, self.config.branch_end(entry), "")
             self.rebuild_tree(None)
             self.update_status()
+
+    def duplicate_entry(self):
+        entry = self.selection()
+        if entry is None:
+            self.error(tr("Selecciona primero una entrada."))
+            return
+        end = self.config.branch_end(entry)
+        block = "".join(self.config.lines[entry.start:end])
+        if not block.endswith(("\n", "\r")):
+            block += self.config.eol
+        # The copy keeps the branch; only its own title gains a suffix.
+        parsed = parse_entry(self.config.lines[entry.start:entry.end])
+        title = parsed["title"] + " (copia)"
+        head = render_entry(entry.depth, title, parsed["fields"],
+                            parsed["other"], eol=self.config.eol,
+                            indent=parsed["indent"],
+                            header_indent=parsed["header_indent"],
+                            plus=parsed["plus"])
+        rest = "".join(self.config.lines[entry.end:end])
+        self.config.replace(end, end, head + rest)
+        self.rebuild_tree(end)
+        self.update_status()
+
+    def mark_default(self):
+        entry = self.selection()
+        if entry is None:
+            self.error(tr("Selecciona primero una entrada."))
+            return
+        path = self.config.entry_path(entry)
+        self.config.set_values(("default_entry",), [path])
+        self.rebuild_tree(entry.start)
+        self.update_status()
+        self.status.setText(tr("Entrada predeterminada: {path}").format(path=path))
 
     def move_entry(self, direction):
         entry = self.selection()
@@ -861,6 +974,7 @@ class Window(W.QMainWindow):
         if getattr(self, "preview_dialog", None) is not None:
             self.preview_dialog.refresh()
         self.refresh_colours()
+        self.refresh_wallpaper_thumb()
 
     def discard(self):
         return not self.dirty() or W.QMessageBox.question(

@@ -189,6 +189,15 @@ TRANSLATIONS = {
     "Abre el archivo existente antes de guardarlo.":
         "Open the existing file before saving it.",
     "Operación desconocida.": "Unknown operation.",
+    "Añadir subentrada…": "Add sub-entry…",
+    "Duplicar": "Duplicate",
+    "Predeterminada": "Set as default",
+    "Entrada predeterminada: {path}": "Default entry: {path}",
+    "Selecciona primero una entrada.": "Select an entry first.",
+    "Título duplicado: «{title}» aparece {count} veces en el mismo nivel.":
+        "Duplicate title: “{title}” appears {count} times at the same level.",
+    "cmdline: root=UUID={uuid} no existe en este equipo.":
+        "cmdline: root=UUID={uuid} does not exist on this machine.",
     # Language selector
     "Idioma": "Language",
     "El idioma se aplicará al reiniciar Limine Editor.":
