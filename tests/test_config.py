@@ -322,3 +322,36 @@ class SecureBootTests(unittest.TestCase):
                 b"\x07\x00\x00\x00\x00")
             self.assertFalse(secure_boot_enabled(tmp))
         self.assertFalse(secure_boot_enabled("/nonexistent"))
+
+
+class CmdlineIdentifierTests(unittest.TestCase):
+    def test_partuuid_and_resume_warn(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            uuid_dir = Path(tmp) / "by-uuid"; uuid_dir.mkdir()
+            part_dir = Path(tmp) / "by-partuuid"; part_dir.mkdir()
+            (part_dir / "1111-2222").touch()
+            src = ("/Linux\n    protocol: linux\n"
+                   "    cmdline: root=PARTUUID=1111-2222 resume=UUID=AAAA-BBBB rw\n"
+                   "/Otro\n    protocol: linux\n"
+                   "    cmdline: root=PARTUUID=9999-8888 rw\n")
+            warnings = Config(src).warnings(
+                boot_root="/tmp", uuid_dir=str(uuid_dir),
+                partuuid_dir=str(part_dir))
+        self.assertEqual(len(warnings), 2)
+        self.assertTrue(any("resume=UUID=AAAA-BBBB" in w for w in warnings))
+        self.assertTrue(any("root=PARTUUID=9999-8888" in w for w in warnings))
+
+    def test_snapshot_directories_are_detected(self):
+        import tempfile
+        from limine_config import detect_kernels
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snapshots" / "42" / "snapshot" / "boot"
+            snap.mkdir(parents=True)
+            (snap / "vmlinuz-linux").touch()
+            (snap / "initramfs-linux.img").touch()
+            found = detect_kernels(tmp)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["title"], "Snapshot 42")
+        self.assertEqual(found[0]["path"],
+                         "boot():/snapshots/42/snapshot/boot/vmlinuz-linux")

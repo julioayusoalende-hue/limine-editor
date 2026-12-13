@@ -187,3 +187,43 @@ class HistoryAndThemeTests(WindowBehaviourTests):
             self.assertEqual([(e.title, e.depth)
                               for e in window.config.entries()],
                              [("AyusOS", 1), ("Linux", 2), ("Windows", 2)])
+
+
+@unittest.skipUnless(limine_editor, "PyQt5 no está instalado")
+class FilterAndThemeFileTests(WindowBehaviourTests):
+    def test_filter_hides_non_matching(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            boot = Path(tmp) / "boot"; boot.mkdir()
+            conf = boot / "limine.conf"
+            conf.write_text("/AyusOS\n//Linux\n        protocol: linux\n"
+                            "/Windows\n    protocol: efi\n")
+            window = self.make_window(tmp)
+            window.load(str(conf))
+            window.tabs.setCurrentIndex(2)
+            window.filter_entries("windows")
+            self.assertTrue(window.tree.topLevelItem(0).isHidden())
+            self.assertFalse(window.tree.topLevelItem(1).isHidden())
+            window.filter_entries("")
+            self.assertFalse(window.tree.topLevelItem(0).isHidden())
+
+    def test_theme_export_import_round_trip(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self.make_window(tmp)
+            window.theme_box.setCurrentIndex(0)
+            window.apply_theme()
+            theme = {}
+            for keys, _, _ in limine_editor.APPEARANCE_FIELDS:
+                values = window.config.values(keys)
+                if values:
+                    theme[keys[0]] = values[0]
+            path = Path(tmp) / "tema.json"
+            path.write_text(json.dumps(theme))
+            other = self.make_window(tmp)
+            loaded = json.loads(path.read_text())
+            for key, value in loaded.items():
+                other.config.set_values((key,), [value])
+            self.assertEqual(other.config.values(("term_foreground_bright",)),
+                             ["68DFCC"])
