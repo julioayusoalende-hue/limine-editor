@@ -152,3 +152,86 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuidedEntryTests(unittest.TestCase):
+    def test_parse_and_render_preserve_other_lines(self):
+        from limine_config import parse_entry, render_entry
+        block = [
+            "/AyusOS Rolling\n",
+            "    protocol: linux\n",
+            "    path: boot():/vmlinuz-linux\n",
+            "    module_path: boot():/initramfs-linux.img\n",
+            "    # comentario\n",
+            "    cmdline: root=UUID=X rw\n",
+            "    kaslr: yes\n",
+            "\n",
+        ]
+        parsed = parse_entry(block)
+        self.assertEqual(parsed["title"], "AyusOS Rolling")
+        self.assertEqual(parsed["fields"]["cmdline"], ["root=UUID=X rw"])
+        self.assertEqual(parsed["other"], ["    # comentario", "    kaslr: yes"])
+        parsed["fields"]["cmdline"] = ["root=UUID=X rw quiet"]
+        rendered = render_entry(1, parsed["title"], parsed["fields"],
+                                parsed["other"], indent=parsed["indent"],
+                                header_indent=parsed["header_indent"],
+                                plus=parsed["plus"])
+        self.assertIn("    cmdline: root=UUID=X rw quiet\n", rendered)
+        self.assertIn("    kaslr: yes\n", rendered)
+        self.assertTrue(rendered.startswith("/AyusOS Rolling\n"))
+
+    def test_submenu_marker_and_indent_survive(self):
+        from limine_config import parse_entry, render_entry
+        parsed = parse_entry(["    //+Hijo\n", "        protocol: efi\n"])
+        rendered = render_entry(2, parsed["title"], parsed["fields"],
+                                parsed["other"], indent=parsed["indent"],
+                                header_indent=parsed["header_indent"],
+                                plus=parsed["plus"])
+        self.assertEqual(rendered, "    //+Hijo\n        protocol: efi\n")
+
+    def test_empty_fields_are_omitted(self):
+        from limine_config import render_entry
+        rendered = render_entry(1, "Solo título",
+                                {"protocol": [""], "path": [],
+                                 "module_path": [""], "cmdline": []}, [])
+        self.assertEqual(rendered, "/Solo título\n")
+
+
+class DetectKernelsTests(unittest.TestCase):
+    def test_pairs_kernels_with_initramfs_and_microcode(self):
+        import tempfile
+        from limine_config import detect_kernels
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("vmlinuz-linux", "vmlinuz-linux-lts",
+                         "initramfs-linux.img", "initramfs-linux-lts.img",
+                         "intel-ucode.img", "limine.conf"):
+                (root / name).touch()
+            found = detect_kernels(root)
+        self.assertEqual([k["title"] for k in found], ["Linux", "Linux LTS"])
+        self.assertEqual(found[0]["path"], "boot():/vmlinuz-linux")
+        self.assertEqual(found[0]["module_path"],
+                         ["boot():/intel-ucode.img",
+                          "boot():/initramfs-linux.img"])
+        self.assertEqual(found[1]["module_path"][1],
+                         "boot():/initramfs-linux-lts.img")
+
+    def test_missing_root_is_empty(self):
+        from limine_config import detect_kernels
+        self.assertEqual(detect_kernels("/no/existe"), [])
+
+
+class TranslationTests(unittest.TestCase):
+    def test_validation_messages_translate(self):
+        import i18n
+        try:
+            i18n.set_language("en")
+            errors = Config("timeout: 5\n").validate()
+            self.assertEqual(errors,
+                             ["Add at least one boot entry (/Name)."])
+            i18n.set_language("es")
+            errors = Config("timeout: 5\n").validate()
+            self.assertEqual(
+                errors, ["Añade al menos una entrada de arranque (/Nombre)."])
+        finally:
+            i18n.set_language("es")

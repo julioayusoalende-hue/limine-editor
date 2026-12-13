@@ -75,3 +75,39 @@ class StoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupListingTests(unittest.TestCase):
+    def test_backups_for_newest_first(self):
+        from storage import backups_for
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "limine.conf").touch()
+            (root / "limine.conf.20261212T100000000000Z.bak").touch()
+            (root / "limine.conf.20261213T080000000000Z.bak").touch()
+            (root / "otro.bak").touch()
+            found = backups_for(root / "limine.conf")
+        self.assertEqual(
+            [path.name for _, path in found],
+            ["limine.conf.20261213T080000000000Z.bak",
+             "limine.conf.20261212T100000000000Z.bak"])
+        self.assertEqual(found[0][0].year, 2026)
+
+    def test_privileged_helper_reads_backups_but_never_writes_them(self):
+        import json
+        import subprocess
+        helper = Path(__file__).resolve().parent.parent / "storage.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp) / "limine.conf.20261213T080000000000Z.bak"
+            backup.write_text("timeout: 3\n", encoding="utf-8")
+            read_result = subprocess.run(
+                [sys.executable, str(helper), "read", str(backup)],
+                capture_output=True, text=True)
+            self.assertEqual(json.loads(read_result.stdout),
+                             {"result": "timeout: 3\n"})
+            write_result = subprocess.run(
+                [sys.executable, str(helper), "write", str(backup)],
+                input='{"source": "x", "digest": "y"}',
+                capture_output=True, text=True)
+            self.assertIn("error", json.loads(write_result.stdout))
+            self.assertEqual(backup.read_text(encoding="utf-8"), "timeout: 3\n")

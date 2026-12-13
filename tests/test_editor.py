@@ -31,3 +31,88 @@ class PreferredFilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(limine_editor, "PyQt5 no está instalado")
+class WindowBehaviourTests(unittest.TestCase):
+    """Window-level behaviour, exercised offscreen."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt5 import QtWidgets
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def make_window(self, tmp):
+        from PyQt5 import QtCore
+        window = limine_editor.Window()
+        window.settings = QtCore.QSettings(
+            str(Path(tmp) / "settings.ini"), QtCore.QSettings.IniFormat)
+        return window
+
+    def test_load_system_prefers_remembered_config(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            boot = Path(tmp) / "boot"
+            boot.mkdir()
+            conf = boot / "limine.conf"
+            conf.write_text("timeout: 5\n\n/Linux\n    protocol: linux\n")
+            window = self.make_window(tmp)
+            window.load(str(conf))
+            self.assertEqual(window.settings.value("last_config", "", type=str),
+                             str(conf.resolve()))
+            reopened = self.make_window(tmp)
+            reopened.settings = window.settings
+            reopened.load_system()
+            self.assertEqual(reopened.path, conf.resolve())
+            self.assertFalse(reopened.dirty())
+
+    def test_restore_backup_loads_draft_against_disk_baseline(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            boot = Path(tmp) / "boot"
+            boot.mkdir()
+            conf = boot / "limine.conf"
+            conf.write_text("timeout: 5\n\n/Linux\n    protocol: linux\n")
+            backup = boot / "limine.conf.20261213T080000000000Z.bak"
+            backup.write_text("timeout: 3\n\n/Linux\n    protocol: linux\n")
+            window = self.make_window(tmp)
+            window.load(str(conf))
+            window.restore_backup(backup)
+            self.assertTrue(window.dirty())
+            self.assertIn("timeout: 3", str(window.config))
+            self.assertEqual(window.baseline, conf.read_text())
+            self.assertEqual(window.original, conf.read_text())
+
+    def test_detected_kernel_fills_guided_form(self):
+        import tempfile
+        from limine_config import parse_entry
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self.make_window(tmp)
+            parsed = parse_entry(["/Nueva entrada\n", "    protocol: linux\n"])
+            detected = [{"title": "Linux LTS",
+                         "path": "boot():/vmlinuz-linux-lts",
+                         "module_path": ["boot():/initramfs-linux-lts.img"]}]
+            dialog = limine_editor.EntryDialog(window, parsed, True, detected)
+            dialog.detected_box.setCurrentIndex(1)
+            self.assertEqual(dialog.title.text(), "Linux LTS")
+            self.assertEqual(dialog.path.text(), "boot():/vmlinuz-linux-lts")
+            self.assertEqual(dialog.modules.toPlainText(),
+                             "boot():/initramfs-linux-lts.img")
+            source = dialog.source(1, "\n")
+            self.assertIn("/Linux LTS\n", source)
+            self.assertIn("    protocol: linux\n", source)
+
+    def test_english_interface(self):
+        import tempfile
+        import i18n
+        try:
+            i18n.set_language("en")
+            with tempfile.TemporaryDirectory() as tmp:
+                window = self.make_window(tmp)
+                tabs = [window.tabs.tabText(i) for i in range(window.tabs.count())]
+                self.assertEqual(tabs, ["Appearance", "Behaviour",
+                                        "Entries", "Configuration"])
+        finally:
+            i18n.set_language("es")
