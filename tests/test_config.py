@@ -235,3 +235,53 @@ class TranslationTests(unittest.TestCase):
                 errors, ["Añade al menos una entrada de arranque (/Nombre)."])
         finally:
             i18n.set_language("es")
+
+
+class EntryPathTests(unittest.TestCase):
+    def test_path_with_duplicates_round_trips(self):
+        src = ("/AyusOS\n//Linux\n        protocol: linux\n"
+               "//Linux\n        protocol: linux\n")
+        config = Config(src)
+        entries = config.entries()
+        self.assertEqual(config.entry_path(entries[1]), "AyusOS/Linux")
+        self.assertEqual(config.entry_path(entries[2]), "AyusOS/Linux#1")
+        marked = Config("default_entry: AyusOS/Linux#1\n" + src)
+        self.assertEqual(marked.default_entry_index(), 2)
+
+
+class NewWarningsTests(unittest.TestCase):
+    def test_duplicate_sibling_titles_warn(self):
+        src = ("/AyusOS\n//Linux\n        protocol: linux\n"
+               "//Linux\n        protocol: linux\n/Otro\n    protocol: efi\n")
+        warnings = Config(src).warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Linux", warnings[0])
+
+    def test_root_uuid_must_exist(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "12345678-1234-1234-1234-123456789abc").touch()
+            src = ("/Linux\n    protocol: linux\n"
+                   "    cmdline: root=UUID=AAAA-BBBB rw\n"
+                   "/Otro\n    protocol: linux\n"
+                   "    cmdline: root=UUID=12345678-1234-1234-1234-123456789abc rw\n")
+            warnings = Config(src).warnings(boot_root="/tmp", uuid_dir=tmp)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("AAAA-BBBB", warnings[0])
+
+    def test_uki_images_are_detected(self):
+        import tempfile
+        from limine_config import detect_kernels
+        with tempfile.TemporaryDirectory() as tmp:
+            uki = Path(tmp) / "EFI" / "Linux"
+            uki.mkdir(parents=True)
+            (uki / "ayusos-rolling.efi").touch()
+            (Path(tmp) / "vmlinuz-linux").touch()
+            found = detect_kernels(tmp)
+        protocols = {item["title"]: item["protocol"] for item in found}
+        self.assertEqual(protocols["Linux"], "linux")
+        self.assertEqual(protocols["Ayusos Rolling"], "efi")
+        uki_entry = next(item for item in found if item["protocol"] == "efi")
+        self.assertEqual(uki_entry["path"], "boot():/EFI/Linux/ayusos-rolling.efi")
+        self.assertEqual(uki_entry["module_path"], [])

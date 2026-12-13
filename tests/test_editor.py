@@ -116,3 +116,32 @@ class WindowBehaviourTests(unittest.TestCase):
                                         "Entries", "Configuration"])
         finally:
             i18n.set_language("es")
+
+
+@unittest.skipUnless(limine_editor, "PyQt5 no está instalado")
+class TreeActionTests(WindowBehaviourTests):
+    def open_sample(self, tmp):
+        boot = Path(tmp) / "boot"
+        boot.mkdir()
+        conf = boot / "limine.conf"
+        conf.write_text(
+            "timeout: 5\n\n/AyusOS\n//Linux\n        protocol: linux\n"
+            "        path: boot():/vmlinuz-linux\n")
+        window = self.make_window(tmp)
+        window.load(str(conf))
+        window.tabs.setCurrentIndex(2)
+        return window
+
+    def test_duplicate_and_mark_default(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            window = self.open_sample(tmp)
+            window.tree.setCurrentItem(window.tree.topLevelItem(0).child(0))
+            window.duplicate_entry()
+            titles = [e.title for e in window.config.entries()]
+            self.assertEqual(titles, ["AyusOS", "Linux", "Linux (copia)"])
+            window.tree.setCurrentItem(window.tree.topLevelItem(0).child(1))
+            window.mark_default()
+            self.assertEqual(window.config.values(("default_entry",)),
+                             ["AyusOS/Linux (copia)"])
+            self.assertEqual(window.config.default_entry_index(), 2)
