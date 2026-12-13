@@ -26,7 +26,7 @@ jobs:
           chown -R builder:builder "$GITHUB_WORKSPACE"
           runuser -u builder -- ./packaging/build.sh arch
           desktop-file-validate assets/io.github.julioayusoalende_hue.limine-editor.desktop
-          python -m py_compile limine_editor.py limine_config.py storage.py
+          python -m py_compile limine_editor.py limine_config.py storage.py i18n.py
           pacman -Qip dist/*.pkg.tar.zst
       - name: Run tests
         run: python -m unittest discover -s tests -v
