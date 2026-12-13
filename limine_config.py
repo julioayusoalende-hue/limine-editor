@@ -110,6 +110,35 @@ class Config:
         matched = self._resolve_entry_path(text, entries)
         return entries.index(matched) if matched is not None else None
 
+    def move_branch(self, entry, insert_at, new_depth):
+        """Move ``entry`` and its subtree to line ``insert_at`` at ``new_depth``.
+
+        Header slash counts and option indentation shift with the depth.
+        Returns the line index where the branch landed.
+        """
+        start, end = entry.start, self.branch_end(entry)
+        delta = new_depth - entry.depth
+        headers = {item.start - start: item.depth
+                   for item in self.entries() if start <= item.start < end}
+        block = []
+        for offset, line in enumerate(self.lines[start:end]):
+            if offset in headers:
+                match = re.match(r"(\s*)/+(.*)", line, re.DOTALL)
+                line = match.group(1) + "/" * (headers[offset] + delta) + match.group(2)
+            elif delta and line.strip():
+                stripped = line.lstrip(" ")
+                indent = max(0, len(line) - len(stripped) + 4 * delta)
+                line = " " * indent + stripped
+            block.append(line)
+        if block and not block[-1].endswith(("\n", "\r")):
+            block[-1] += self.eol
+        del self.lines[start:end]
+        if insert_at > start:
+            insert_at -= end - start
+        insert_at = max(0, min(insert_at, len(self.lines)))
+        self.lines[insert_at:insert_at] = block
+        return insert_at
+
     def entry_path(self, entry):
         """default_entry path for ``entry``: titles joined by slashes.
 
@@ -484,3 +513,14 @@ def detect_kernels(root):
         found.append({"title": title, "protocol": "efi",
                       "path": f"boot():/EFI/Linux/{name}", "module_path": []})
     return found
+
+
+def secure_boot_enabled(efivars="/sys/firmware/efi/efivars"):
+    """True when the firmware reports Secure Boot active on this machine."""
+    try:
+        for child in Path(efivars).glob("SecureBoot-*"):
+            data = child.read_bytes()
+            return bool(data) and data[-1] == 1
+    except OSError:
+        pass
+    return False

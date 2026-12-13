@@ -13,7 +13,7 @@ from PyQt5 import QtCore as C, QtGui as G, QtWidgets as W
 
 from limine_config import (Config, __version__, apply_swatch as apply_swatch_value,
                            detect_kernels, helper_path, parse_color, parse_entry,
-                           render_entry)
+                           render_entry, secure_boot_enabled)
 from i18n import set_language, tr
 from storage import backups_for, digest, read, store
 
@@ -43,8 +43,29 @@ APPEARANCE_FIELDS = (
     (("term_margin_gradient",), "Degradado del margen (px)", "0"),
     (("term_font",), "Fuente del terminal", "boot():/fuente.psf"),
     (("term_font_scale",), "Escala de la fuente", "1x1"),
+    (("term_palette",), "Paleta del terminal", "palette"),
+    (("term_palette_bright",), "Paleta brillante", "palette"),
     (("interface_resolution",), "Resolución del menú", "1920x1080"),
 )
+# Appearance presets: colours and margin only, never the entries.
+THEMES = {
+    "AyusOS": {"interface_branding_color": "68DFCC", "term_foreground": "FFFFFF",
+               "term_foreground_bright": "68DFCC", "term_background": "CC0B2E35",
+               "term_background_bright": "CC123B44", "term_margin": "24",
+               "term_margin_gradient": "12"},
+    "Oscuro": {"interface_branding_color": "FFFFFF", "term_foreground": "E6E6E6",
+               "term_foreground_bright": "FFFFFF", "term_background": "FF101418",
+               "term_background_bright": "FF1C232B", "term_margin": "0",
+               "term_margin_gradient": "0"},
+    "Claro": {"interface_branding_color": "1A1A1A", "term_foreground": "1A1A1A",
+              "term_foreground_bright": "000000", "term_background": "FFF2F2F2",
+              "term_background_bright": "FFFFFFFF", "term_margin": "0",
+              "term_margin_gradient": "0"},
+    "Retro": {"interface_branding_color": "33FF66", "term_foreground": "33FF66",
+              "term_foreground_bright": "99FFBB", "term_background": "FF000000",
+              "term_background_bright": "FF001A08", "term_margin": "16",
+              "term_margin_gradient": "0"},
+}
 BEHAVIOUR_FIELDS = (
     (("timeout",), "Espera (segundos)", "5 o no"),
     (("default_entry",), "Entrada predeterminada", "1 o una ruta de entrada"),
@@ -524,6 +545,30 @@ class BackupsDialog(W.QDialog):
             self.accept()
 
 
+class EntryTree(W.QTreeWidget):
+    """Entry tree that reports drops to the window instead of moving items.
+
+    Qt's own internal move would desync the tree from the config text, so
+    the drop is translated into a branch move on the document and the tree
+    is rebuilt from it.
+    """
+
+    def __init__(self, on_drop):
+        super().__init__()
+        self.on_drop = on_drop
+        self.setDragDropMode(W.QAbstractItemView.InternalMove)
+        self.setSelectionMode(W.QAbstractItemView.SingleSelection)
+
+    def dropEvent(self, event):
+        source = self.currentItem()
+        target = self.itemAt(event.pos())
+        if source is not None and target is not None and source is not target:
+            self.on_drop(source.data(0, C.Qt.UserRole),
+                         target.data(0, C.Qt.UserRole),
+                         self.dropIndicatorPosition())
+        event.ignore()
+
+
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -565,7 +610,14 @@ class Window(W.QMainWindow):
         layout.addLayout(header)
 
         self.tabs = W.QTabWidget()
-        layout.addWidget(self.tabs, 1)
+        self.splitter = W.QSplitter(C.Qt.Horizontal)
+        self.splitter.addWidget(self.tabs)
+        self.preview_panel = PreviewWidget(self)
+        self.preview_panel.setMinimumSize(320, 240)
+        self.preview_panel.hide()
+        self.splitter.addWidget(self.preview_panel)
+        self.splitter.setStretchFactor(0, 1)
+        layout.addWidget(self.splitter, 1)
         self.fields = {}
         self.chips = {}
         self.swatches = {}
@@ -581,12 +633,19 @@ class Window(W.QMainWindow):
         self.status.setObjectName("muted")
         footer.addWidget(self.status, 1)
         self.language_box = W.QComboBox()
+        self.language_box.setMaximumWidth(150)
         self.language_box.addItems(["Automático / Auto", "Español", "English"])
         current = self.settings.value("language", "auto", type=str)
         self.language_box.setCurrentIndex({"auto": 0, "es": 1, "en": 2}.get(current, 0))
         self.language_box.setToolTip(tr("Idioma"))
         self.language_box.currentIndexChanged.connect(self._language_changed)
         footer.addWidget(self.language_box)
+        self.undo_button = self.button(footer, tr("Deshacer"), self.undo)
+        self.redo_button = self.button(footer, tr("Rehacer"), self.redo)
+        self.preview_toggle = W.QPushButton(tr("Vista previa"))
+        self.preview_toggle.setCheckable(True)
+        self.preview_toggle.toggled.connect(self._toggle_preview)
+        footer.addWidget(self.preview_toggle)
         self.button(footer, tr("Validar"), self.check)
         self.button(footer, tr("Copias de seguridad…"), self.show_backups)
         self.button(footer, tr("Guardar como…"), lambda: self.save(as_copy=True))
@@ -594,6 +653,15 @@ class Window(W.QMainWindow):
         layout.addLayout(footer)
         W.QShortcut(G.QKeySequence.Open, self, activated=self.open_file)
         W.QShortcut(G.QKeySequence.Save, self, activated=self.save)
+        W.QShortcut(G.QKeySequence.Undo, self, activated=self.undo)
+        W.QShortcut(G.QKeySequence.Redo, self, activated=self.redo)
+        self._undo_stack = []
+        self._redo_stack = []
+        self._recorded = ""
+        self._snapshot_timer = C.QTimer(self)
+        self._snapshot_timer.setSingleShot(True)
+        self._snapshot_timer.setInterval(700)
+        self._snapshot_timer.timeout.connect(self._commit_snapshot)
         self.set_document(DEMO)
 
     def _language_changed(self, index):
@@ -612,6 +680,13 @@ class Window(W.QMainWindow):
         form = W.QFormLayout(page)
         form.setContentsMargins(24, 20, 24, 20)
         form.setVerticalSpacing(12)
+        if label == "Apariencia":
+            theme_row = W.QHBoxLayout()
+            self.theme_box = W.QComboBox()
+            self.theme_box.addItems([tr(name) for name in THEMES])
+            theme_row.addWidget(self.theme_box, 1)
+            self.button(theme_row, tr("Aplicar tema"), self.apply_theme)
+            form.addRow(W.QLabel(tr("Tema")), theme_row)
         for keys, label_text, placeholder in fields:
             if keys[0] == "wallpaper":
                 field = W.QPlainTextEdit()
@@ -626,6 +701,8 @@ class Window(W.QMainWindow):
             title.setBuddy(field)
             if placeholder in ("RRGGBB", "TTRRGGBB"):
                 form.addRow(title, self.colour_cell(keys, field))
+            elif placeholder == "palette":
+                form.addRow(title, self.palette_cell(keys, field))
             elif keys[0] == "wallpaper":
                 form.addRow(title, self.wallpaper_cell(field))
             else:
@@ -733,6 +810,134 @@ class Window(W.QMainWindow):
         field.setText(apply_swatch_value(field.text(), colour))
         self.field_changed(keys)
 
+    def palette_cell(self, keys, field):
+        """Row for term_palette: the code field plus eight colour buttons."""
+        cell = W.QWidget()
+        layout = W.QVBoxLayout(cell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        field.setPlaceholderText("000000;AA0000;00AA00;AA5500;0000AA;AA00AA;00AAAA;AAAAAA")
+        layout.addWidget(field)
+        row = W.QHBoxLayout()
+        buttons = []
+        for index in range(8):
+            button = W.QToolButton()
+            button.setFixedSize(26, 22)
+            button.setToolTip(tr("Color {n} de la paleta").format(n=index + 1))
+            button.clicked.connect(
+                lambda _checked=False, k=keys, i=index: self.choose_palette_colour(k, i))
+            row.addWidget(button)
+            buttons.append(button)
+        row.addStretch()
+        layout.addLayout(row)
+        self.palette_buttons = getattr(self, "palette_buttons", {})
+        self.palette_buttons[keys] = buttons
+        return cell
+
+    def choose_palette_colour(self, keys, index):
+        field = self.fields[keys]
+        if field.isReadOnly():
+            self.error(tr("Edita las directivas repetidas en Configuración."))
+            return
+        colours = [part.strip() for part in field.text().split(";") if part.strip()]
+        while len(colours) < 8:
+            colours.append("000000")
+        current = G.QColor("#" + colours[index]) if re.fullmatch(
+            r"[0-9A-Fa-f]{6}", colours[index]) else G.QColor("#000000")
+        chosen = W.QColorDialog.getColor(current, self, tr("Elegir color"))
+        if not chosen.isValid():
+            return
+        colours[index] = chosen.name().lstrip("#").upper()
+        field.setText(";".join(colours))
+        self.field_changed(keys)
+
+    def refresh_palettes(self):
+        for keys, buttons in getattr(self, "palette_buttons", {}).items():
+            values = self.config.values(keys)
+            colours = ([part.strip() for part in values[0].split(";")]
+                       if values else [])
+            for index, button in enumerate(buttons):
+                colour = colours[index] if index < len(colours) else "000000"
+                if not re.fullmatch(r"[0-9A-Fa-f]{6}", colour):
+                    colour = "000000"
+                button.setStyleSheet(
+                    f"background: #{colour}; border: 1px solid #335259; "
+                    "border-radius: 4px;")
+
+    def apply_theme(self):
+        name = list(THEMES)[self.theme_box.currentIndex()]
+        for key, value in THEMES[name].items():
+            self.config.set_values((key,), [value])
+        self.refresh_tab(self.tabs.currentIndex())
+        self.update_status()
+
+    def _toggle_preview(self, shown):
+        self.preview_panel.setVisible(shown)
+        if shown:
+            self.preview_panel.update()
+
+    def handle_drop(self, source, target, position):
+        if source is None or target is None:
+            return
+        start, end = source.start, self.config.branch_end(source)
+        if start <= target.start < end:
+            return  # cannot drop a branch into itself
+        if position == W.QAbstractItemView.OnItem:
+            insert_at, depth = self.config.branch_end(target), target.depth + 1
+        elif position == W.QAbstractItemView.AboveItem:
+            insert_at, depth = target.start, target.depth
+        else:
+            insert_at, depth = self.config.branch_end(target), target.depth
+        landed = self.config.move_branch(source, insert_at, depth)
+        self.rebuild_tree(landed)
+        self.update_status()
+
+    # --- deshacer / rehacer (instantáneas del texto con debounce) ---
+    def _note_change(self):
+        if getattr(self, "_recorded", None) is None:
+            return
+        if str(self.config) != self._recorded:
+            self._snapshot_timer.start()
+
+    def _commit_snapshot(self):
+        text = str(self.config)
+        if text == self._recorded:
+            return
+        self._undo_stack.append(self._recorded)
+        del self._undo_stack[:-100]
+        self._redo_stack.clear()
+        self._recorded = text
+        self._refresh_history_buttons()
+
+    def _refresh_history_buttons(self):
+        if hasattr(self, "undo_button"):
+            self.undo_button.setEnabled(bool(self._undo_stack))
+            self.redo_button.setEnabled(bool(self._redo_stack))
+
+    def _apply_text(self, text):
+        self.config = Config(text)
+        self._recorded = text
+        self.refresh_tab(self.tabs.currentIndex())
+        if self.tabs.currentIndex() == 2:
+            self.rebuild_tree(None)
+        self.update_status()
+        self._refresh_history_buttons()
+
+    def undo(self):
+        if self._snapshot_timer.isActive():
+            self._snapshot_timer.stop()
+            self._commit_snapshot()
+        if not self._undo_stack:
+            return
+        self._redo_stack.append(self._recorded)
+        self._apply_text(self._undo_stack.pop())
+
+    def redo(self):
+        if not self._redo_stack:
+            return
+        self._undo_stack.append(self._recorded)
+        self._apply_text(self._redo_stack.pop())
+
     def refresh_colours(self):
         """Show the current colour in each chip and highlight the swatch
         that matches it (the chip and the palette follow every edit)."""
@@ -770,7 +975,7 @@ class Window(W.QMainWindow):
     def add_entries(self):
         page = W.QWidget()
         layout = W.QVBoxLayout(page)
-        self.tree = W.QTreeWidget()
+        self.tree = EntryTree(self.handle_drop)
         self.tree.setHeaderLabels([tr("Entrada del menú"), tr("Protocolo")])
         self.tree.header().setSectionResizeMode(0, W.QHeaderView.Stretch)
         self.tree.itemDoubleClicked.connect(lambda *_: self.edit_entry())
@@ -973,8 +1178,12 @@ class Window(W.QMainWindow):
         self.setWindowTitle(f"Limine Editor {__version__}" + (" *" if self.dirty() else ""))
         if getattr(self, "preview_dialog", None) is not None:
             self.preview_dialog.refresh()
+        if getattr(self, "preview_panel", None) is not None and self.preview_panel.isVisible():
+            self.preview_panel.update()
         self.refresh_colours()
+        self.refresh_palettes()
         self.refresh_wallpaper_thumb()
+        self._note_change()
 
     def discard(self):
         return not self.dirty() or W.QMessageBox.question(
@@ -983,6 +1192,12 @@ class Window(W.QMainWindow):
 
     def set_document(self, source, path=None):
         self.config = Config(source)
+        if hasattr(self, "_undo_stack"):
+            self._undo_stack.clear()
+            self._redo_stack.clear()
+            self._snapshot_timer.stop()
+            self._recorded = source
+            self._refresh_history_buttons()
         self.path = path
         self.original = source if path else None
         self.baseline = source
@@ -1103,7 +1318,13 @@ class Window(W.QMainWindow):
         return target.parent
 
     def config_warnings(self, path=None):
-        return self.config.warnings(self.boot_root(path))
+        warnings = self.config.warnings(self.boot_root(path))
+        if secure_boot_enabled():
+            warnings.append(tr(
+                "Secure Boot está activado en este equipo: si inscribiste el "
+                "hash de limine.conf (limine enroll-config), reinscríbelo tras "
+                "guardar o el arranque se detendrá."))
+        return warnings
 
     def check(self, notify=True):
         errors = self.config.validate()
@@ -1119,6 +1340,8 @@ class Window(W.QMainWindow):
             "term_margin": r"[0-9]+",
             "term_margin_gradient": r"[0-9]+",
             "term_font_scale": r"[1-9][0-9]*x[1-9][0-9]*",
+            "term_palette": r"[0-9A-Fa-f]{6}(;[0-9A-Fa-f]{6}){7}",
+            "term_palette_bright": r"[0-9A-Fa-f]{6}(;[0-9A-Fa-f]{6}){7}",
             "remember_last_entry": r"(?:yes|no)",
             "editor_enabled": r"(?:yes|no)",
         }

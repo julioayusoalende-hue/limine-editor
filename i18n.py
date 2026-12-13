@@ -198,6 +198,19 @@ TRANSLATIONS = {
         "Duplicate title: “{title}” appears {count} times at the same level.",
     "cmdline: root=UUID={uuid} no existe en este equipo.":
         "cmdline: root=UUID={uuid} does not exist on this machine.",
+    "Deshacer": "Undo",
+    "Rehacer": "Redo",
+    "Vista previa": "Preview",
+    "Tema": "Theme",
+    "Aplicar tema": "Apply theme",
+    "Oscuro": "Dark",
+    "Claro": "Light",
+    "Retro": "Retro",
+    "Paleta del terminal": "Terminal palette",
+    "Paleta brillante": "Bright palette",
+    "Color {n} de la paleta": "Palette colour {n}",
+    "Secure Boot está activado en este equipo: si inscribiste el hash de limine.conf (limine enroll-config), reinscríbelo tras guardar o el arranque se detendrá.":
+        "Secure Boot is enabled on this machine: if you enrolled the limine.conf hash (limine enroll-config), re-enroll it after saving or booting will stop.",
     # Language selector
     "Idioma": "Language",
     "El idioma se aplicará al reiniciar Limine Editor.":

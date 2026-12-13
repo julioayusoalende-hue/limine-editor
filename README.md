@@ -8,8 +8,10 @@ de AyusOS Rolling.
 ![Pestaña Apariencia de Limine Editor, con la paleta de colores junto a los códigos hexadecimales](docs/screenshots/apariencia.png)
 
 - **Apariencia** permite editar el título, sus colores, los fondos (con
-  selector de archivos y miniatura), el margen y su degradado, la fuente del
-  terminal y la resolución.
+  selector de archivos y miniatura), el margen y su degradado, la paleta del
+  terminal, la fuente y la resolución, y aplicar temas predefinidos
+  (AyusOS, Oscuro, Claro, Retro). El botón «Vista previa» del pie muestra el
+  menú en un panel lateral que sigue tus cambios en vivo.
   Cada color tiene su código hexadecimal, una paleta de muestras para elegir
   rápido y el selector completo; el fondo del texto conserva su transparencia
   al elegir una muestra. El botón **Vista previa** abre una ventana que muestra cómo quedaría el menú
