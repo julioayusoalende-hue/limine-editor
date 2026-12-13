@@ -70,7 +70,16 @@ def preferred_files():
     for root in roots:
         files.extend((root / "limine.conf", root / "limine/limine.conf",
                       root / "EFI/BOOT/limine.conf", root / "EFI/limine/limine.conf"))
-    return [str(path) for path in files if path.is_file()]
+    found = []
+    for path in files:
+        try:
+            if path.is_file():
+                found.append(str(path))
+        except OSError:
+            # The boot partition is often mounted without user read access;
+            # an unreadable candidate counts as not found, never as a crash.
+            continue
+    return found
 
 
 def elevated(operation, path, request=None):
