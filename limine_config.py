@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
+from i18n import tr
+
 # Application version, shown in the window title. Bump it together with
 # packaging/build.sh, packaging/PKGBUILD, packaging/limine-editor.spec
 # and README.md when cutting a release.
@@ -174,21 +176,21 @@ class Config:
         errors = []
         entries = self.entries()
         if not entries:
-            return ["Añade al menos una entrada de arranque (/Nombre)."]
+            return [tr("Añade al menos una entrada de arranque (/Nombre).")]
         previous_depth = 0
         for index, entry in enumerate(entries):
             number = entry.start + 1
             if not entry.title or entry.depth > previous_depth + 1:
-                errors.append(f"Línea {number}: título vacío o nivel de entrada inválido.")
+                errors.append(tr("Línea {number}: título vacío o nivel de entrada inválido.").format(number=number))
             directory = index + 1 < len(entries) and entries[index + 1].depth > entry.depth
             if not directory and not any(
                 match[4].strip() for _, match in
                 self.options(("protocol",), entry.start + 1, entry.end)
             ):
-                errors.append(f"Línea {number}: falta el protocolo de arranque.")
+                errors.append(tr("Línea {number}: falta el protocolo de arranque.").format(number=number))
             previous_depth = entry.depth
         if "\x00" in str(self):
-            errors.append("La configuración contiene caracteres nulos.")
+            errors.append(tr("La configuración contiene caracteres nulos."))
         return errors
 
     def warnings(self, boot_root=None):
@@ -212,7 +214,7 @@ class Config:
                 value = match[4].strip()
                 target = self._boot_path(value, root)
                 if target is not None and not target.exists():
-                    found.append(f"{match[2]}: «{value}» no se encontró en la partición de arranque.")
+                    found.append(tr("{key}: «{value}» no se encontró en la partición de arranque.").format(key=match[2], value=value))
         return found
 
     @staticmethod
@@ -289,16 +291,105 @@ class Config:
             return found
         if text.isdigit():
             if int(text) < 1 or int(text) > len(entries):
-                found.append(f"default_entry: «{value}» no corresponde a ninguna entrada.")
+                found.append(tr("default_entry: «{value}» no corresponde a ninguna entrada.").format(value=value))
             return found
         matched = self._resolve_entry_path(text, entries)
         if matched is None:
-            found.append(f"default_entry: no existe la entrada «{value}».")
+            found.append(tr("default_entry: no existe la entrada «{value}».").format(value=value))
         else:
             position = entries.index(matched)
             directory = (position + 1 < len(entries)
                          and entries[position + 1].depth > matched.depth)
             if directory:
-                found.append(f"default_entry: «{value}» es un directorio y desactiva "
-                             "el arranque automático.")
+                found.append(tr("default_entry: «{value}» es un directorio y desactiva "
+                             "el arranque automático.").format(value=value))
         return found
+
+
+GUIDED_KEYS = ("protocol", "path", "module_path", "cmdline")
+
+
+def parse_entry(lines):
+    """Split an entry block into guided fields and the remaining lines.
+
+    ``lines`` is the entry's own block (header first, children excluded).
+    Returns the title, the ``+`` expansion marker, the header and option
+    indents, a {key: [values]} mapping for GUIDED_KEYS and ``other``: every
+    other line (comments and further options) verbatim, without endings.
+    """
+    header = HEADER.fullmatch(lines[0].rstrip("\r\n")) if lines else None
+    header_indent = ""
+    if lines:
+        stripped = lines[0].lstrip(" \t")
+        header_indent = lines[0][:len(lines[0]) - len(stripped)]
+    fields = {key: [] for key in GUIDED_KEYS}
+    other = []
+    indent = "    "
+    for line in lines[1:]:
+        match = OPTION.fullmatch(line.rstrip("\r\n"))
+        if match and match[2].lower() in GUIDED_KEYS:
+            fields[match[2].lower()].append(match[4].strip())
+            indent = match[1] or indent
+        else:
+            other.append(line.rstrip("\r\n"))
+    while other and not other[-1].strip():
+        other.pop()
+    return {
+        "title": header[3].strip() if header else "",
+        "plus": header[2] if header else "",
+        "header_indent": header_indent,
+        "indent": indent,
+        "fields": fields,
+        "other": other,
+    }
+
+
+def render_entry(depth, title, fields, other, eol="\n", indent="    ",
+                 header_indent="", plus=""):
+    """Rebuild an entry block from guided fields and the remaining lines."""
+    lines = [f"{header_indent}{'/' * depth}{plus}{title}"]
+    for key in GUIDED_KEYS:
+        for value in fields.get(key, []):
+            value = value.strip()
+            if value:
+                lines.append(f"{indent}{key}: {value}")
+    lines.extend(other)
+    return "".join(line + eol for line in lines)
+
+
+def detect_kernels(root):
+    """Boot entries suggested by the kernels found on the boot drive.
+
+    Scans the root of the boot drive for vmlinuz images and pairs each with
+    its initramfs (and a microcode image, when present). Returns a list of
+    {title, path, module_path} with boot(): paths.
+    """
+    root = Path(root)
+    try:
+        names = sorted(child.name for child in root.iterdir() if child.is_file())
+    except OSError:
+        return []
+    microcode = [f"boot():/{name}" for name in
+                 ("intel-ucode.img", "amd-ucode.img") if name in names]
+    found = []
+    for name in names:
+        if not name.startswith("vmlinuz"):
+            continue
+        suffix = name[len("vmlinuz"):].lstrip("-")
+        variant = suffix[len("linux-"):] if suffix.startswith("linux-") else ""
+        if suffix in ("", "linux"):
+            title = "Linux"
+        elif variant:
+            title = "Linux " + ("LTS" if variant == "lts"
+                                else variant.replace("-", " ").title())
+        else:
+            title = "Linux " + suffix.replace("-", " ").title()
+        modules = list(microcode)
+        for candidate in (f"initramfs-{suffix}.img", f"initrd-{suffix}.img",
+                          "initramfs.img", "initrd.img"):
+            if candidate in names:
+                modules.append(f"boot():/{candidate}")
+                break
+        found.append({"title": title, "path": f"boot():/{name}",
+                      "module_path": modules})
+    return found

@@ -1,19 +1,25 @@
 # Limine Editor
 
-Editor de escritorio en español para los archivos `limine.conf` de Limine. La
-interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
+Editor de escritorio para los archivos `limine.conf` de Limine, en español e
+inglés (se elige según el idioma del sistema o desde el selector de la ventana).
+La interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
 de AyusOS Rolling.
 
 ![Pestaña Apariencia de Limine Editor, con la paleta de colores junto a los códigos hexadecimales](docs/screenshots/apariencia.png)
 
-- **Apariencia** permite editar el título, sus colores, los fondos y la resolución.
+- **Apariencia** permite editar el título, sus colores, los fondos, el margen y
+  su degradado, la fuente del terminal y la resolución.
   Cada color tiene su código hexadecimal, una paleta de muestras para elegir
   rápido y el selector completo; el fondo del texto conserva su transparencia
   al elegir una muestra. El botón **Vista previa** abre una ventana que muestra cómo quedaría el menú
   con los valores actuales y se actualiza en vivo mientras se edita, sin reiniciar.
 - **Comportamiento** reúne la espera, la entrada predeterminada y el editor de Limine.
 - **Entradas** muestra las entradas y sus submenús como árbol. Permite añadir
-  entradas de primer nivel, editar bloques y mover o eliminar ramas completas.
+  entradas de primer nivel, mover o eliminar ramas completas y editar cada
+  entrada con un formulario guiado (título, protocolo, ruta y módulos con
+  selector de archivos, parámetros), conservando tal cual cualquier otra
+  opción o comentario. Al añadir una entrada se proponen los kernels
+  detectados en la partición de arranque, con su initramfs y microcódigo.
 - **Configuración** permite editar el texto, incluidas las macros, directivas
   adicionales y cabeceras de submenús.
 
@@ -25,13 +31,14 @@ de AyusOS Rolling.
 
 *Vista previa en vivo de cómo quedaría el menú de arranque.*
 
-Al abrirse, el editor busca `limine.conf` en las ubicaciones habituales y lo
-carga automáticamente para editarlo directamente; la ruta cargada se muestra
-bajo el título. Usa **Buscar en el sistema** para elegir otra configuración de
+Al abrirse, el editor carga automáticamente la última configuración usada o,
+en su defecto, busca `limine.conf` en las ubicaciones habituales; la ruta
+cargada se muestra bajo el título. Usa **Buscar en el sistema** para elegir otra configuración de
 las encontradas o **Abrir** para seleccionarla manualmente. Si no se encuentra
 ninguna, se muestra una configuración de ejemplo. Al guardar se muestra un diff y, si
 se reemplaza un archivo, se crea una copia `limine.conf.<fecha UTC>.bak` en la
-misma carpeta; se conservan las 5 copias más recientes. El guardado rechaza
+misma carpeta; se conservan las 5 copias más recientes y se pueden listar,
+comparar y restaurar desde el botón **Copias de seguridad**. El guardado rechaza
 archivos que hayan cambiado desde su apertura. Con el paquete instalado, la
 aplicación puede solicitar autorización mediante Polkit para leer o guardar un
 `limine.conf` protegido, con la acción propia `es.limine.editor.manage`.

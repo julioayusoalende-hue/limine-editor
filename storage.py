@@ -9,12 +9,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
 
 LIMIT = 16 * 1024 * 1024
 MAX_BACKUPS = 5
+# Timestamped backup of limine.conf, as created by store_locked.
+BACKUP_NAME = re.compile(r"limine\.conf\.\d{8}T\d{6}\d{6}Z\.bak", re.IGNORECASE)
 
 
 def digest(data):
@@ -81,6 +84,23 @@ def prune_backups(path):
         pass
 
 
+def backups_for(path):
+    """Timestamped backups of ``path``, newest first: [(datetime, Path)].
+
+    The timestamps in the names are UTC; sorting by them is chronological.
+    """
+    pattern = re.compile(
+        rf"{re.escape(path.name)}\.(\d{{8}}T\d{{6}}\d{{6}}Z)\.bak")
+    found = []
+    for candidate in path.parent.glob(f"{path.name}.*.bak"):
+        match = pattern.fullmatch(candidate.name)
+        if match:
+            stamp = datetime.strptime(
+                match[1], "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+            found.append((stamp, candidate))
+    return sorted(found, reverse=True)
+
+
 def store(path, source, expected):
     data = source.encode("utf-8")
     if len(data) > LIMIT:
@@ -129,10 +149,16 @@ def privileged_main():
     try:
         operation, filename = sys.argv[1:]
         path = Path(filename)
-        if not path.is_absolute() or path.name.lower() != "limine.conf":
+        name = path.name.lower()
+        # Writing is limine.conf only; reading also allows its timestamped
+        # backups, so they can be restored from a protected boot partition.
+        if not path.is_absolute() or (
+            name != "limine.conf"
+            and not (operation == "read" and BACKUP_NAME.fullmatch(name))
+        ):
             raise ValueError("El acceso administrativo requiere un archivo limine.conf existente.")
         path = path.resolve(strict=True)
-        if path.name.lower() != "limine.conf":
+        if path.name.lower() != name:
             raise ValueError("La ruta real debe corresponder a limine.conf.")
         if operation == "read":
             result = read(path)[0].decode("utf-8")
