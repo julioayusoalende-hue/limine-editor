@@ -64,6 +64,27 @@ La clave de firma de las releases es `Limine Editor <epdc@msn.com>`, huella
 `D4D8ED3DE63E1B611D283270F29216818C33A351`. Su clave pública también está en
 el repositorio (`packaging/limine-editor-release-key.asc`).
 
+### Repositorio pacman (actualizaciones automáticas)
+
+Para que las actualizaciones lleguen con `pacman -Syu`, importa la clave de
+firma y añade el repositorio a `/etc/pacman.conf`:
+
+```sh
+curl -O https://julioayusoalende-hue.github.io/limine-editor/limine-editor.gpg
+sudo pacman-key --add limine-editor.gpg
+sudo pacman-key --lsign-key D4D8ED3DE63E1B611D283270F29216818C33A351
+```
+
+```ini
+[limine-editor]
+SigLevel = Required
+Server = https://julioayusoalende-hue.github.io/limine-editor/$arch
+```
+
+Después instala o actualiza con `sudo pacman -Syu limine-editor`. La base de
+datos del repositorio y el paquete van firmados con la misma clave de las
+releases.
+
 Para compilar el paquete desde este repositorio, instala las herramientas
 de Arch y ejecuta el script como usuario normal:
 
