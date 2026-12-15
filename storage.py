@@ -11,8 +11,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import tempfile
+from uuid import UUID
 
 LIMIT = 16 * 1024 * 1024
 MAX_BACKUPS = 5
@@ -184,8 +186,100 @@ def discover_for_editor():
     return result
 
 
+EFI_GLOBAL_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+
+
+def parse_efi_boot_option(data):
+    """Read an active EFI_LOAD_OPTION from an efivarfs Boot#### file."""
+    if len(data) < 12:
+        return None
+    attributes, path_length = struct.unpack_from("<IH", data, 4)
+    if not attributes & 1 or attributes & 0x1f00:
+        return None
+    for end in range(10, len(data) - 1, 2):
+        if data[end:end + 2] == b"\0\0":
+            break
+    else:
+        return None
+    title = " ".join(data[10:end].decode("utf-16-le", errors="replace").split())
+    if not title or title.startswith(("/", "+")) or "$" in title:
+        return None
+    path_start = end + 2
+    path_end = path_start + path_length
+    if path_end > len(data):
+        return None
+
+    guid = None
+    components = []
+    offset = path_start
+    while offset + 4 <= path_end:
+        kind, subtype, length = struct.unpack_from("<BBH", data, offset)
+        if length < 4 or offset + length > path_end:
+            return None
+        payload = data[offset + 4:offset + length]
+        offset += length
+        if (kind, subtype) == (4, 1) and len(payload) == 38:
+            if guid or components or payload[36:] != b"\x02\x02":
+                return None
+            guid = UUID(bytes_le=payload[20:36])
+        elif (kind, subtype) == (4, 4):
+            if len(payload) % 2 or not payload.endswith(b"\0\0"):
+                return None
+            try:
+                components.append(payload[:-2].decode("utf-16-le"))
+            except UnicodeDecodeError:
+                return None
+        elif (kind, subtype) == (0x7f, 0xff):
+            if length != 4 or offset != path_end:
+                return None
+            break
+        elif kind == 0x7f:
+            return None
+    else:
+        return None
+    path = "/".join(part.strip("\\") for part in components).replace("\\", "/")
+    if not guid or not guid.int or not re.fullmatch(r"EFI/(?:[\w .-]+/)+[\w .-]+\.efi", path, re.I):
+        return None
+    if any(part in (".", "..") for part in path.split("/")):
+        return None
+    folders = path.casefold().split("/")
+    if folders[1] == "boot" or re.search(r"limine|shell|fwupd|memtest|mm(?:x64|aa64|ia32)\.efi",
+                                         folders[-1], re.I):
+        return None
+    return {"title": title, "path": f"guid({guid}):/{path}"}
+
+
+def discover_efi_systems(root=Path("/sys/firmware/efi/efivars")):
+    """Enumerate registered bootloaders without mounting other partitions."""
+    try:
+        variables = sorted(root.iterdir())
+    except FileNotFoundError:
+        return []
+    current_path = root / f"BootCurrent-{EFI_GLOBAL_GUID}"
+    try:
+        current = current_path.read_bytes()
+    except FileNotFoundError:
+        current = b""
+    current_number = f"{int.from_bytes(current[4:6], 'little'):04X}" if len(current) == 6 else ""
+    results = {}
+    for variable in variables:
+        match = re.fullmatch(rf"Boot([0-9A-Fa-f]{{4}})-{EFI_GLOBAL_GUID}", variable.name)
+        if not match or match[1].upper() == current_number:
+            continue
+        try:
+            option = parse_efi_boot_option(variable.read_bytes())
+        except FileNotFoundError:
+            continue
+        if option:
+            results.setdefault(option["path"].casefold(), option)
+    return list(results.values())
+
+
 def privileged_main():
     try:
+        if sys.argv[1:] == ["discover-efi-systems"]:
+            print(json.dumps({"result": discover_efi_systems()}))
+            return 0
         if sys.argv[1:] == ["discover"]:
             print(json.dumps({"result": discover_for_editor()}))
             return 0

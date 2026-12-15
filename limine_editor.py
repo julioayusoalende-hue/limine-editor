@@ -15,7 +15,7 @@ from limine_config import (Config, __version__, apply_swatch as apply_swatch_val
                            detect_kernels, helper_path, parse_color, parse_entry,
                            render_entry, secure_boot_enabled)
 from i18n import set_language, tr
-from storage import backups_for, digest, discover_configs, read, store
+from storage import backups_for, digest, discover_configs, discover_efi_systems, read, store
 
 BASE = Path(__file__).resolve().parent
 HELPER = helper_path(__file__)
@@ -170,40 +170,26 @@ class PreviewWidget(W.QWidget):
         self.setMinimumSize(560, 360)
 
     def sizeHint(self):
-        # Keep the aspect ratio of the configured resolution when there is one.
-        ratio = self._resolution_ratio()
-        width = 800
-        return C.QSize(width, round(width / ratio) if ratio else 500)
+        return C.QSize(800, 450)
 
-    def _resolution_ratio(self):
-        values = self.window.config.values(("interface_resolution",))
-        if values:
-            match = re.fullmatch(r"(\d+)x(\d+)", values[0].strip())
-            if match and int(match[2]):
-                return int(match[1]) / int(match[2])
-        return None
+    def resolution(self):
+        match = re.fullmatch(r"([0-9]{1,5})x([0-9]{1,5})", self.value("interface_resolution"))
+        if match:
+            width, height = map(int, match.groups())
+            if width >= 320 and height >= 200:
+                return width, height
+        return 1024, 768
 
-    def _appearance(self):
-        config = self.window.config
+    def value(self, *keys, default=""):
+        values = self.window.config.values(keys)
+        return values[0] if values else default
 
-        def value(keys, default=""):
-            values = config.values(keys)
-            return values[0] if values else default
+    def colour(self, *keys, default):
+        return G.QColor(*(parse_color(self.value(*keys)) or parse_color(default)))
 
-        branding = value(("interface_branding",), "Limine") or "Limine"
-        branding_color = parse_color(value(("interface_branding_color",))) or (255, 255, 255, 255)
-        foreground = parse_color(value(("term_foreground",))) or (255, 255, 255, 255)
-        background = parse_color(value(("term_background",))) or (0, 0, 0, 255)
-        wallpaper = value(("wallpaper",))
-        style = value(("wallpaper_style",), "stretched").strip().lower() or "stretched"
-
-        def pixels(keys):
-            text = value(keys).strip()
-            return int(text) if text.isdigit() else 0
-
-        margin = pixels(("term_margin",))
-        gradient = pixels(("term_margin_gradient",))
-        return branding, branding_color, foreground, background, wallpaper, style, margin, gradient
+    def pixels(self, key, default=0):
+        value = self.value(key)
+        return int(value) if re.fullmatch(r"[0-9]{1,5}", value) else default
 
     def _wallpaper_pixmap(self, wallpaper):
         """The wallpaper image, or (None, value) when it cannot be loaded.
@@ -220,97 +206,166 @@ class PreviewWidget(W.QWidget):
         pixmap = G.QPixmap(str(target))
         return (pixmap, None) if not pixmap.isNull() else (None, wallpaper)
 
-    def _margin_gradient(self, painter, terminal, background, fade):
-        """Fade the terminal background into the wallpaper at its edges."""
-        colour = G.QColor(*background)
-        clear = G.QColor(colour)
-        clear.setAlpha(0)
-        edges = (
-            (C.QPointF(terminal.left(), 0), C.QPointF(terminal.left() + fade, 0),
-             C.QRect(terminal.left(), terminal.top(), fade, terminal.height())),
-            (C.QPointF(terminal.right(), 0), C.QPointF(terminal.right() - fade, 0),
-             C.QRect(terminal.right() - fade, terminal.top(), fade, terminal.height())),
-            (C.QPointF(0, terminal.top()), C.QPointF(0, terminal.top() + fade),
-             C.QRect(terminal.left(), terminal.top(), terminal.width(), fade)),
-            (C.QPointF(0, terminal.bottom()), C.QPointF(0, terminal.bottom() - fade),
-             C.QRect(terminal.left(), terminal.bottom() - fade, terminal.width(), fade)),
-        )
-        for start, end, rect in edges:
-            gradient = G.QLinearGradient(start, end)
-            gradient.setColorAt(0, clear)
-            gradient.setColorAt(1, colour)
-            painter.fillRect(rect, gradient)
-
     def paintEvent(self, event):
-        (branding, branding_color, foreground, background, wallpaper, style,
-         margin, gradient) = self._appearance()
         painter = G.QPainter(self)
-        painter.setRenderHint(G.QPainter.Antialiasing)
-        width, height = self.width(), self.height()
-        # Scale the terminal margin from the configured resolution.
-        ratio = self._resolution_ratio()
-        scale = width / (height * ratio) if ratio else width / 1920
-        inset = min(round(margin * scale), width // 3, height // 3)
-        fade = min(round(gradient * scale), inset + 40)
-        terminal = self.rect().adjusted(inset, inset, -inset, -inset)
-        # Background colour first (over black, so a transparent colour stays dark).
-        painter.fillRect(self.rect(), G.QColor(0, 0, 0))
-        painter.fillRect(terminal, G.QColor(*background))
-        pixmap, missing = self._wallpaper_pixmap(wallpaper)
+        painter.fillRect(self.rect(), G.QColor("#14191b"))
+        width, height = self.resolution()
+        scale = min(self.width() / width, self.height() / height)
+        painter.translate((self.width() - width * scale) / 2,
+                          (self.height() - height * scale) / 2)
+        painter.scale(scale, scale)
+        screen = C.QRect(0, 0, width, height)
+        painter.setClipRect(screen)
+        painter.fillRect(screen, self.colour("backdrop", default="000000"))
+
+        pixmap, missing = self._wallpaper_pixmap(self.value("wallpaper"))
         if pixmap is not None:
+            style = self.value("wallpaper_style", default="stretched").lower()
             if style == "tiled":
-                painter.drawTiledPixmap(self.rect(), pixmap)
+                painter.drawTiledPixmap(screen, pixmap)
             elif style == "centered":
-                x = (width - pixmap.width()) // 2
-                y = (height - pixmap.height()) // 2
-                painter.drawPixmap(x, y, pixmap)
-            else:  # stretched (and anything unknown): fill the whole preview.
-                painter.drawPixmap(self.rect(), pixmap)
-            # With a margin, the terminal background covers the wallpaper
-            # inside it, fading at the edges when a gradient is configured.
-            if inset > 0:
-                painter.fillRect(terminal, G.QColor(*background))
-                if fade > 0:
-                    self._margin_gradient(painter, terminal, background, fade)
-        # Title.
-        font = painter.font()
-        font.setBold(True)
-        font.setPixelSize(max(18, height // 16))
-        painter.setFont(font)
-        painter.setPen(G.QColor(*branding_color))
-        painter.drawText(C.QRect(0, height // 10, width, height // 8),
-                         C.Qt.AlignCenter, branding)
-        # Entries, as a block centred on the screen, submenus indented.
-        entries = self.window.config.entries()
-        default = self.window.config.default_entry_index(entries)
-        font.setBold(False)
-        font.setPixelSize(max(13, height // 28))
+                painter.drawPixmap((width - pixmap.width()) // 2,
+                                   (height - pixmap.height()) // 2, pixmap)
+            else:
+                painter.drawPixmap(screen, pixmap)
+
+        margin = min(self.pixels("term_margin", 64 if pixmap else 0), min(width, height) // 4)
+        terminal = screen.adjusted(margin, margin, -margin, -margin)
+        foreground = self.colour("term_foreground", default="AAAAAA")
+        background = self.colour("term_background", default="00000000" if not pixmap else "80000000")
+        painter.fillRect(terminal, background)
+        fade = min(margin, self.pixels("term_margin_gradient", 4))
+        for index in range(fade):
+            colour = G.QColor(background)
+            colour.setAlpha(background.alpha() * (fade - index) // (fade + 1))
+            ring = terminal.adjusted(-index - 1, -index - 1, index, index)
+            painter.setPen(colour)
+            painter.drawRect(ring)
+
+        font_scale = re.fullmatch(r"([1-9])x([1-9])", self.value("term_font_scale"))
+        x_scale, y_scale = map(int, font_scale.groups()) if font_scale else (1, 1)
+        font = G.QFont("monospace")
+        font.setStyleHint(G.QFont.TypeWriter)
+        font.setFixedPitch(True)
+        font.setPixelSize(16 * y_scale)
+        natural_width = G.QFontMetrics(font).horizontalAdvance("M")
+        font.setStretch(max(1, round(900 * x_scale / max(1, natural_width))))
         painter.setFont(font)
         metrics = G.QFontMetrics(font)
-        indent = metrics.horizontalAdvance("    ")
-        widths = [metrics.horizontalAdvance(entry.title) + (entry.depth - 1) * indent
-                  for entry in entries]
-        block_width = max(widths) if widths else 0
-        x0 = terminal.left() + (terminal.width() - block_width) // 2
-        line_height = metrics.height() + 8
-        y = terminal.top() + (terminal.height() - line_height * len(entries)) // 2 + metrics.ascent()
+        line = 16 * y_scale
+        rows = terminal.height() // line
+        painter.setClipRect(terminal)
+        help_colour = self.colour("interface_help_color", "interface_help_colour", default="00AA00")
+
+        def draw(row, text, colour=foreground, x=None, selected=False):
+            text = metrics.elidedText(text, C.Qt.ElideRight,
+                                      max(0, terminal.right() - (x if x is not None else terminal.left())))
+            advance = metrics.horizontalAdvance(text)
+            if x is None:
+                x = terminal.left() + (terminal.width() - advance) // 2
+            y = terminal.top() + row * line
+            if selected:
+                painter.fillRect(C.QRect(x, y, advance, line), foreground)
+                colour = G.QColor(background)
+                colour.setAlpha(255)
+            painter.setPen(colour)
+            painter.drawText(x, y + (line - metrics.height()) // 2 + metrics.ascent(), text)
+
+        branding = self.value("interface_branding", default="Limine")
+        if branding:
+            draw(1, branding, self.colour("interface_branding_color", "interface_branding_colour",
+                                         default="00AAAA"))
+        config = self.window.config
+        entries = config.entries()
+        if not entries:
+            draw(rows // 2, "[config file contains no valid entries]")
+            return
+
+        default = config.default_entry_index(entries)
+        selected = entries[default if default is not None else 0]
+        has_next_sibling = []
+        siblings = {}
         for index, entry in enumerate(entries):
-            if index == default:
-                bar = C.QRect(x0 - 8, y - metrics.ascent() - 4, block_width + 16, line_height)
-                painter.fillRect(bar, G.QColor(0x23, 0x5D, 0x59))
-            painter.setPen(G.QColor(*foreground))
-            painter.drawText(x0 + (entry.depth - 1) * indent, y, entry.title)
-            y += line_height
-        # Note when the wallpaper could not be loaded.
-        if missing is not None:
-            painter.setPen(G.QColor(0x9A, 0xB6, 0xB5))
-            small = painter.font()
-            small.setPixelSize(max(11, height // 40))
-            painter.setFont(small)
-            painter.drawText(C.QRect(12, height - 30, width - 24, 20),
-                             C.Qt.AlignLeft | C.Qt.AlignVCenter,
-                             tr("Fondo no disponible: «{missing}» "
-                             "(no se encontró en la partición de arranque).").format(missing=missing))
+            while siblings and max(siblings) >= entry.depth:
+                previous = siblings.pop(max(siblings))
+                if entries[previous].depth == entry.depth:
+                    has_next_sibling[previous] = True
+            siblings[entry.depth] = index
+            has_next_sibling.append(False)
+
+        visible = []
+        collapsed_depth = None
+        ancestry = {}
+        for index, entry in enumerate(entries):
+            if collapsed_depth is not None and entry.depth > collapsed_depth:
+                continue
+            directory = index + 1 < len(entries) and entries[index + 1].depth > entry.depth
+            header = parse_entry(config.lines[entry.start:entry.start + 1])
+            expanded = directory and (header["plus"] or
+                                      entry.start < selected.start < config.branch_end(entry))
+            collapsed_depth = entry.depth if directory and not expanded else None
+            indent = "".join(" │" if ancestry.get(depth) else "  "
+                             for depth in range(2, entry.depth))
+            branch = (" ├" if has_next_sibling[index] else " └") if entry.depth > 1 else ""
+            ancestry[entry.depth] = has_next_sibling[index]
+            marker = ("[-]" if expanded else "[+]") if directory else ("──►" if branch else "   ")
+            visible.append((entry, indent + branch + marker, directory))
+        selected_index = next((i for i, row in enumerate(visible) if row[0] == selected), 0)
+        directory = visible[selected_index][2]
+        editor = self.value("editor_enabled", default="yes").lower() != "no"
+        firmware_setup = Path("/sys/firmware/efi").is_dir()
+
+        def draw_help(row, shortcuts):
+            label = "    ".join(f"{key} {action}" for key, action in shortcuts)
+            x = terminal.left() + max(0, (terminal.width() - metrics.horizontalAdvance(label)) // 2)
+            for key, action in shortcuts:
+                draw(row, key, help_colour, x=x)
+                x += metrics.horizontalAdvance(key + " ")
+                draw(row, action, x=x)
+                x += metrics.horizontalAdvance(action + "    ")
+
+        if self.value("interface_help_hidden").lower() != "yes":
+            action = "Boot"
+            if directory:
+                action = "Collapse" if visible[selected_index][1].endswith("[-]") else "Expand"
+            primary = [("ARROWS", "Select"), ("ENTER", action)]
+            if editor and not directory:
+                primary.append(("E", "Edit"))
+            help_row = 3 if branding else 1
+            draw_help(help_row, primary)
+            secondary = []
+            if firmware_setup:
+                secondary.append(("S", "Firmware Setup"))
+            if editor:
+                secondary.append(("B", "Blank Entry"))
+            if secondary:
+                draw_help(help_row + 2, secondary)
+
+        capacity = max(1, rows - (12 if branding else 10))
+        offset = max(0, selected_index - capacity + 1)
+        shown = visible[offset:offset + capacity]
+        block = max(metrics.horizontalAdvance(prefix + " " + entry.title + " ")
+                    for entry, prefix, _ in shown)
+        left = terminal.left() + max(0, (terminal.width() - block) // 2)
+        first = max(5 if branding else 3, (rows - len(shown)) // 2)
+        for row, (entry, prefix, _) in enumerate(shown, first):
+            draw(row, prefix, x=left)
+            draw(row, " " + entry.title + " ", x=left + metrics.horizontalAdvance(prefix),
+                 selected=entry == selected)
+
+        comment = next((match[4] for _, match in config.options(
+            ("comment",), selected.start + 1, selected.end)), "")
+        timeout = self.value("timeout", default="5")
+        counting = not directory and re.fullmatch(r"[0-9]{1,5}", timeout) and int(timeout)
+        if comment:
+            palette = self.value("term_palette").split(";")
+            cyan = parse_color(palette[6]) if len(palette) == 8 else None
+            draw(rows - (3 if counting else 2), comment, G.QColor(*(cyan or (0, 170, 170))))
+        if counting:
+            draw(rows - 2, f"Booting automatically in {timeout}...", help_colour)
+        if missing:
+            painter.setClipRect(screen)
+            draw(rows - 1, tr("Fondo no disponible: «{missing}»").format(missing=missing))
 
 
 class PreviewDialog(W.QDialog):
@@ -323,7 +378,7 @@ class PreviewDialog(W.QDialog):
         layout = W.QVBoxLayout(self)
         self.preview = PreviewWidget(window)
         layout.addWidget(self.preview, 1)
-        note = W.QLabel(tr("Vista previa: muestra cómo quedaría el menú con los valores actuales."))
+        note = W.QLabel(tr("Simulación del menú. El firmware puede elegir otra resolución y la fuente puede variar."))
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -589,20 +644,13 @@ class Window(W.QMainWindow):
         titles.addWidget(self.location)
         header.addLayout(titles, 1)
         self.button(header, tr("Abrir…"), self.open_file)
-        self.button(header, tr("Buscar en el sistema…"), self.discover)
+        self.button(header, tr("Vista previa"), self.show_preview)
         save_button = self.button(header, tr("Revisar y guardar…"), self.save)
         save_button.setObjectName("primary")
         layout.addLayout(header)
 
         self.tabs = W.QTabWidget()
-        self.splitter = W.QSplitter(C.Qt.Horizontal)
-        self.splitter.addWidget(self.tabs)
-        self.preview_panel = PreviewWidget(self)
-        self.preview_panel.setMinimumSize(320, 240)
-        self.preview_panel.hide()
-        self.splitter.addWidget(self.preview_panel)
-        self.splitter.setStretchFactor(0, 1)
-        layout.addWidget(self.splitter, 1)
+        layout.addWidget(self.tabs, 1)
         self.fields = {}
         self.chips = {}
         self.swatches = {}
@@ -617,27 +665,26 @@ class Window(W.QMainWindow):
         self.status = W.QLabel()
         self.status.setObjectName("muted")
         footer.addWidget(self.status, 1)
-        self.language_box = W.QComboBox()
-        self.language_box.setMaximumWidth(150)
-        self.language_box.addItems(
-            ["Automático / Auto", "Español", "English", "Français", "Deutsch"])
-        current = self.settings.value("language", "auto", type=str)
-        self.language_box.setCurrentIndex(
-            {"auto": 0, "es": 1, "en": 2, "fr": 3, "de": 4}.get(current, 0))
-        self.language_box.setToolTip(tr("Idioma"))
-        self.language_box.currentIndexChanged.connect(self._language_changed)
-        footer.addWidget(self.language_box)
-        self.undo_button = self.button(footer, tr("Deshacer"), self.undo)
-        self.redo_button = self.button(footer, tr("Rehacer"), self.redo)
-        self.preview_toggle = W.QPushButton(tr("Vista previa"))
-        self.preview_toggle.setCheckable(True)
-        self.preview_toggle.toggled.connect(self._toggle_preview)
-        footer.addWidget(self.preview_toggle)
-        self.button(footer, tr("Validar"), self.check)
-        self.button(footer, tr("Copias de seguridad…"), self.show_backups)
-        self.button(footer, tr("Guardar como…"), lambda: self.save(as_copy=True))
-        self.button(footer, tr("Abrir ejemplo"), self.load_demo)
         layout.addLayout(footer)
+        file_menu = self.menuBar().addMenu(tr("Archivo"))
+        file_menu.addAction(tr("Buscar en el sistema…"), self.discover)
+        file_menu.addAction(tr("Guardar como…"), lambda: self.save(as_copy=True))
+        file_menu.addAction(tr("Copias de seguridad…"), self.show_backups)
+        file_menu.addAction(tr("Abrir ejemplo"), self.load_demo)
+        edit_menu = self.menuBar().addMenu(tr("Editar"))
+        self.undo_button = edit_menu.addAction(tr("Deshacer"), self.undo)
+        self.redo_button = edit_menu.addAction(tr("Rehacer"), self.redo)
+        edit_menu.addAction(tr("Validar"), self.check)
+        language = self.menuBar().addMenu(tr("Idioma"))
+        group = W.QActionGroup(language)
+        codes = ("auto", "es", "en", "fr", "de")
+        current = self.settings.value("language", "auto", type=str)
+        for index, name in enumerate(("Automático / Auto", "Español", "English", "Français", "Deutsch")):
+            action = language.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(codes[index] == current)
+            group.addAction(action)
+            action.triggered.connect(lambda checked, i=index: self._language_changed(i))
         W.QShortcut(G.QKeySequence.Open, self, activated=self.open_file)
         W.QShortcut(G.QKeySequence.Save, self, activated=self.save)
         W.QShortcut(G.QKeySequence.Undo, self, activated=self.undo)
@@ -673,10 +720,27 @@ class Window(W.QMainWindow):
             self.theme_box.addItems([tr(name) for name in THEMES])
             theme_row.addWidget(self.theme_box, 1)
             self.button(theme_row, tr("Aplicar tema"), self.apply_theme)
-            self.button(theme_row, tr("Exportar tema…"), self.export_theme)
-            self.button(theme_row, tr("Importar tema…"), self.import_theme)
+            theme_menu = W.QMenu(self)
+            theme_menu.addAction(tr("Importar tema…"), self.import_theme)
+            theme_menu.addAction(tr("Exportar tema…"), self.export_theme)
+            theme_options = W.QPushButton(tr("Más…"))
+            theme_options.setMenu(theme_menu)
+            theme_row.addWidget(theme_options)
             form.addRow(W.QLabel(tr("Tema")), theme_row)
+        advanced = W.QGroupBox(tr("Opciones avanzadas"))
+        advanced.setCheckable(True)
+        advanced.setChecked(False)
+        advanced_layout = W.QVBoxLayout(advanced)
+        advanced_page = W.QWidget()
+        advanced_form = W.QFormLayout(advanced_page)
+        advanced_layout.addWidget(advanced_page)
+        advanced_page.setVisible(False)
+        advanced.toggled.connect(advanced_page.setVisible)
+        essential = {"interface_branding", "interface_branding_color", "wallpaper",
+                     "wallpaper_style", "term_foreground", "term_background", "timeout",
+                     "default_entry"}
         for keys, label_text, placeholder in fields:
+            target_form = form if keys[0] in essential else advanced_form
             if keys[0] == "wallpaper":
                 field = W.QPlainTextEdit()
                 field.setMaximumHeight(80)
@@ -689,22 +753,16 @@ class Window(W.QMainWindow):
             title = W.QLabel(tr(label_text))
             title.setBuddy(field)
             if placeholder in ("RRGGBB", "TTRRGGBB"):
-                form.addRow(title, self.colour_cell(keys, field))
+                target_form.addRow(title, self.colour_cell(keys, field))
             elif placeholder == "palette":
-                form.addRow(title, self.palette_cell(keys, field))
+                target_form.addRow(title, self.palette_cell(keys, field))
             elif keys[0] == "wallpaper":
-                form.addRow(title, self.wallpaper_cell(field))
+                target_form.addRow(title, self.wallpaper_cell(field))
             else:
                 row = W.QHBoxLayout()
                 row.addWidget(field)
-                form.addRow(title, row)
-        if label == "Apariencia":
-            preview_button = W.QPushButton(tr("Vista previa…"))
-            preview_button.clicked.connect(self.show_preview)
-            form.addRow(preview_button)
-            note = W.QLabel(tr("Las rutas de los fondos deben ser accesibles para Limine al arrancar."))
-            note.setObjectName("muted")
-            form.addRow(note)
+                target_form.addRow(title, row)
+        form.addRow(advanced)
         scroll = W.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(W.QFrame.NoFrame)
@@ -899,8 +957,8 @@ class Window(W.QMainWindow):
         self.update_status()
         self.status.setText(tr("Tema importado desde {path}.").format(path=filename))
 
-    def entry_context_menu(self, position):
-        item = self.tree.itemAt(position)
+    def entry_context_menu(self, position, anchor=None):
+        item = self.tree.currentItem() if anchor else self.tree.itemAt(position)
         if item is not None:
             self.tree.setCurrentItem(item)
         menu = W.QMenu(self)
@@ -917,7 +975,8 @@ class Window(W.QMainWindow):
             action = menu.addAction(label)
             action.setEnabled(item is not None)
             action.triggered.connect(handler)
-        menu.exec(self.tree.viewport().mapToGlobal(position))
+        origin = anchor.mapToGlobal(anchor.rect().bottomLeft()) if anchor else self.tree.viewport().mapToGlobal(position)
+        menu.exec(origin)
 
     def filter_entries(self, text):
         needle = text.strip().lower()
@@ -932,11 +991,6 @@ class Window(W.QMainWindow):
             return matches or child_matches
         for index in range(self.tree.topLevelItemCount()):
             visit(self.tree.topLevelItem(index))
-
-    def _toggle_preview(self, shown):
-        self.preview_panel.setVisible(shown)
-        if shown:
-            self.preview_panel.update()
 
     def handle_drop(self, source, target, position):
         if source is None or target is None:
@@ -1051,17 +1105,76 @@ class Window(W.QMainWindow):
         layout.addWidget(self.tree, 1)
         buttons = W.QHBoxLayout()
         self.button(buttons, tr("Añadir…"), lambda: self.edit_entry(new=True))
-        self.button(buttons, tr("Añadir subentrada…"),
-                    lambda: self.edit_entry(new=True, sub=True))
+        self.button(buttons, tr("Detectar otros sistemas…"), self.add_detected_systems)
         self.button(buttons, tr("Editar…"), self.edit_entry)
-        self.button(buttons, tr("Duplicar"), self.duplicate_entry)
-        self.button(buttons, tr("Predeterminada"), self.mark_default)
-        self.button(buttons, tr("Subir"), lambda: self.move_entry(-1))
-        self.button(buttons, tr("Bajar"), lambda: self.move_entry(1))
-        self.button(buttons, tr("Eliminar…"), self.delete_entry)
+        more = W.QPushButton(tr("Más…"))
+        more.clicked.connect(lambda: self.entry_context_menu(None, anchor=more))
+        buttons.addWidget(more)
         buttons.addStretch()
         layout.addLayout(buttons)
         self.tabs.addTab(page, tr("Entradas"))
+
+    def add_detected_systems(self):
+        try:
+            try:
+                detected = discover_efi_systems()
+            except PermissionError:
+                detected = elevated("discover-efi-systems")
+        except (OSError, ValueError) as error:
+            self.error(str(error))
+            return
+
+        def destination(path):
+            path = path.split("#", 1)[0].strip().casefold()
+            return re.sub(r"^uuid\(", "guid(", path)
+
+        existing = {destination(match[4]) for entry in self.config.entries()
+                    for _, match in self.config.options(("path", "image_path"),
+                                                        entry.start + 1, entry.end)}
+        candidates = [item for item in detected if destination(item["path"]) not in existing]
+        if not candidates:
+            W.QMessageBox.information(self, tr("Detectar otros sistemas…"),
+                                     tr("No se encontraron cargadores UEFI nuevos registrados."))
+            return
+
+        dialog = W.QDialog(self)
+        dialog.setWindowTitle(tr("Sistemas detectados"))
+        layout = W.QVBoxLayout(dialog)
+        layout.addWidget(W.QLabel(tr("Selecciona los sistemas que quieres añadir al menú.")))
+        choices = W.QTreeWidget()
+        choices.setRootIsDecorated(False)
+        choices.setHeaderLabels([tr("Sistema"), tr("Ruta del cargador")])
+        choices.header().setSectionResizeMode(0, W.QHeaderView.ResizeToContents)
+        choices.header().setSectionResizeMode(1, W.QHeaderView.Stretch)
+        for candidate in candidates:
+            item = W.QTreeWidgetItem(choices, [candidate["title"], candidate["path"]])
+            item.setCheckState(0, C.Qt.Unchecked)
+            item.setToolTip(1, candidate["path"])
+        layout.addWidget(choices)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
+        add = buttons.button(W.QDialogButtonBox.Ok)
+        add.setText(tr("Añadir seleccionados"))
+        add.setEnabled(False)
+
+        def selected():
+            return [candidate for index, candidate in enumerate(candidates)
+                    if choices.topLevelItem(index).checkState(0) == C.Qt.Checked]
+
+        choices.itemChanged.connect(lambda *_: add.setEnabled(bool(selected())))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.resize(780, 360)
+        if not dialog.exec():
+            return
+        start = len(self.config.lines)
+        eol = self.config.eol
+        source = eol.join(render_entry(
+            1, item["title"], {"protocol": ["efi"], "path": [item["path"]]}, [], eol)
+                          for item in selected())
+        self.config.replace(start, start, source)
+        self.rebuild_tree(start)
+        self.update_status()
 
     def selection(self):
         item = self.tree.currentItem()
@@ -1247,8 +1360,6 @@ class Window(W.QMainWindow):
         self.setWindowTitle(f"Limine Editor {__version__}" + (" *" if self.dirty() else ""))
         if getattr(self, "preview_dialog", None) is not None:
             self.preview_dialog.refresh()
-        if getattr(self, "preview_panel", None) is not None and self.preview_panel.isVisible():
-            self.preview_panel.update()
         self.refresh_colours()
         self.refresh_palettes()
         self.refresh_wallpaper_thumb()
@@ -1399,9 +1510,10 @@ class Window(W.QMainWindow):
         if target is None:
             return None
         parts = target.parts
-        for index, part in enumerate(parts):
-            if part.lower() == "efi":
-                return Path(*parts[:index])
+        # Only the vendor directory's EFI component identifies the partition
+        # root. The mount itself can also be named efi (e.g. /efi/EFI/vendor).
+        if len(parts) >= 4 and parts[-3].lower() == "efi":
+            return Path(*parts[:-3])
         return target.parent
 
     def config_warnings(self, path=None):

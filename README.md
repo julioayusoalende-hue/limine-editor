@@ -1,7 +1,7 @@
 # Limine Editor
 
 Editor de escritorio para los archivos `limine.conf` de Limine, en español e
-inglés, francés y alemán (se elige según el idioma del sistema o desde el selector de la ventana).
+inglés, francés y alemán (se elige según el idioma del sistema o desde el menú **Idioma**).
 La interfaz usa Qt y el icono sigue la paleta y la geometría de las herramientas
 de AyusOS Rolling.
 
@@ -11,12 +11,11 @@ de AyusOS Rolling.
   selector de archivos y miniatura), el margen y su degradado, la paleta del
   terminal, la fuente y la resolución, y aplicar temas predefinidos
   (AyusOS, Oscuro, Claro, Retro) o exportar e importar tu propio tema en un
-  archivo JSON. El botón «Vista previa» del pie muestra el
-  menú en un panel lateral que sigue tus cambios en vivo.
-  Cada color tiene su código hexadecimal, una paleta de muestras para elegir
-  rápido y el selector completo; el fondo del texto conserva su transparencia
-  al elegir una muestra. El botón **Vista previa** abre una ventana que muestra cómo quedaría el menú
-  con los valores actuales y se actualiza en vivo mientras se edita, sin reiniciar.
+  archivo JSON. Los ajustes de terminal menos frecuentes se agrupan en
+  **Opciones avanzadas**. Cada campo de color conserva su código hexadecimal,
+  su paleta de muestras y el selector completo.
+- **Vista previa** abre una simulación del menú con el fondo, la proporción de
+  la resolución, la selección y los submenús. Se actualiza en vivo.
 - **Comportamiento** reúne la espera, la entrada predeterminada y el editor de Limine.
 - **Entradas** muestra las entradas y sus submenús como árbol (con buscador y
   menú contextual con clic derecho), con la entrada
@@ -26,7 +25,9 @@ de AyusOS Rolling.
   módulos con selector de archivos, parámetros), conservando tal cual
   cualquier otra opción o comentario. Al añadir una entrada se proponen los
   kernels, imágenes UKI y snapshots detectados en la partición de arranque,
-  con su initramfs y microcódigo.
+  con su initramfs y microcódigo. **Detectar otros sistemas** ofrece los
+  cargadores registrados en UEFI que tienen una ruta en una partición GPT.
+  Elige cuáles añadir y revisa los cambios antes de guardarlos.
 - **Configuración** permite editar el texto, incluidas las macros, directivas
   adicionales y cabeceras de submenús.
 
@@ -45,7 +46,7 @@ las encontradas o **Abrir** para seleccionarla manualmente. Si no se encuentra
 ninguna, se muestra una configuración de ejemplo. Al guardar se muestra un diff y, si
 se reemplaza un archivo, se crea una copia `limine.conf.<fecha UTC>.bak` en la
 misma carpeta; se conservan las 5 copias más recientes y se pueden listar,
-comparar y restaurar desde el botón **Copias de seguridad**. El guardado rechaza
+comparar y restaurar desde **Archivo → Copias de seguridad**. El guardado rechaza
 archivos que hayan cambiado desde su apertura. Con el paquete instalado, la
 aplicación puede solicitar autorización mediante Polkit para leer o guardar un
 `limine.conf` protegido, con la acción propia `es.limine.editor.manage`.
@@ -73,7 +74,7 @@ comprueba la firma y el archivo e instálalo con pacman:
 gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
 gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
-sudo pacman -U ./limine-editor-0.1.10-1-any.pkg.tar.zst
+sudo pacman -U ./limine-editor-0.1.11-1-any.pkg.tar.zst
 ```
 
 La clave de firma de las releases es `Limine Editor <epdc@msn.com>`, huella
@@ -107,7 +108,7 @@ de Arch y ejecuta el script como usuario normal:
 ```sh
 sudo pacman -S --needed base-devel
 ./packaging/build.sh arch
-sudo pacman -U ./dist/limine-editor-0.1.10-1-any.pkg.tar.zst
+sudo pacman -U ./dist/limine-editor-0.1.11-1-any.pkg.tar.zst
 ```
 
 Abre Limine Editor desde el menú de aplicaciones o con `limine-editor`.
@@ -131,8 +132,8 @@ comprueba la firma y el archivo y ejecútalo:
 gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
 gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
-chmod +x ./limine-editor-0.1.10-x86_64.AppImage
-./limine-editor-0.1.10-x86_64.AppImage
+chmod +x ./limine-editor-0.1.11-x86_64.AppImage
+./limine-editor-0.1.11-x86_64.AppImage
 ```
 
 La AppImage lleva Python, PyQt5 y Qt dentro, así que funciona en la mayoría
@@ -161,7 +162,7 @@ Para incluir la aplicación por defecto en AyusOS Rolling, incorpora
 `limine-editor` al repositorio de AyusOS mediante su canal habitual de firma y
 añade el nombre del paquete a la lista de paquetes del perfil de la ISO.
 
-Una etiqueta como `v0.1.10` que coincida con la versión de `packaging/PKGBUILD`
+Una etiqueta como `v0.1.11` que coincida con la versión de `packaging/PKGBUILD`
 activa la publicación del paquete Arch y de la AppImage, con su suma SHA-256
 firmada, en GitHub Releases. La versión vive en cinco sitios que hay que subir
 juntos: `packaging/build.sh`, `packaging/PKGBUILD`, `packaging/limine-editor.spec`,
