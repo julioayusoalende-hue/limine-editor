@@ -20,6 +20,34 @@ MAX_BACKUPS = 5
 BACKUP_NAME = re.compile(r"limine\.conf\.\d{8}T\d{6}\d{6}Z\.bak", re.IGNORECASE)
 
 
+def discover_configs(roots=("/", "/boot", "/boot/efi", "/efi")):
+    """Find regular Limine configs and report permission barriers."""
+    found = {}
+    restricted = False
+    for root in map(Path, roots):
+        candidates = [root / "limine.conf", root / "limine/limine.conf",
+                      root / "boot/limine.conf", root / "boot/limine/limine.conf"]
+        try:
+            candidates.extend(
+                vendor / "limine.conf" for vendor in sorted((root / "EFI").iterdir())
+            )
+        except PermissionError:
+            restricted = True
+        except OSError:
+            pass
+        for path in candidates:
+            try:
+                metadata = path.stat()
+            except PermissionError:
+                restricted = True
+            except OSError:
+                continue
+            else:
+                if stat.S_ISREG(metadata.st_mode):
+                    found.setdefault((metadata.st_dev, metadata.st_ino), str(path))
+    return list(found.values()), restricted
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -145,8 +173,22 @@ def store_locked(path, data, expected, directory):
     return str(backup) if backup else None
 
 
+def discover_for_editor():
+    paths, _ = discover_configs()
+    result = {"paths": paths}
+    if len(paths) == 1:
+        path = Path(paths[0]).resolve(strict=True)
+        if path.name.lower() != "limine.conf":
+            raise ValueError("La ruta real debe corresponder a limine.conf.")
+        result["document"] = {"path": str(path), "source": read(path)[0].decode("utf-8")}
+    return result
+
+
 def privileged_main():
     try:
+        if sys.argv[1:] == ["discover"]:
+            print(json.dumps({"result": discover_for_editor()}))
+            return 0
         operation, filename = sys.argv[1:]
         path = Path(filename)
         name = path.name.lower()

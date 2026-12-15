@@ -15,18 +15,21 @@ except ImportError:  # PyQt5 not installed: the editor module cannot load.
 
 @unittest.skipUnless(limine_editor, "PyQt5 no está instalado")
 class PreferredFilesTest(unittest.TestCase):
-    def test_unreadable_candidate_counts_as_not_found(self):
-        # The boot partition is often mounted without user read access, and
-        # Path.is_file() raises PermissionError there instead of returning
-        # False. Startup must survive it and still find readable configs.
-        def fake_is_file(path):
-            if str(path).startswith("/boot/efi"):
-                raise PermissionError(13, "Permission denied", str(path))
-            return str(path) == "/boot/limine.conf"
+    def test_discovery_reports_inaccessible_efi_directory(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            boot = Path(tmp)
+            (boot / "limine.conf").touch()
+            original = Path.iterdir
 
-        with mock.patch.object(Path, "is_file", fake_is_file):
-            self.assertEqual(limine_editor.preferred_files(),
-                             ["/boot/limine.conf"])
+            def iterdir(path):
+                if path == boot / "EFI":
+                    raise PermissionError
+                return original(path)
+
+            with mock.patch.object(Path, "iterdir", iterdir):
+                self.assertEqual(limine_editor.discover_configs((boot,)),
+                                 ([str(boot / "limine.conf")], True))
 
 
 if __name__ == "__main__":
@@ -67,6 +70,21 @@ class WindowBehaviourTests(unittest.TestCase):
             reopened.load_system()
             self.assertEqual(reopened.path, conf.resolve())
             self.assertFalse(reopened.dirty())
+
+    def test_first_startup_uses_polkit_for_protected_efi(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "limine.conf"
+            conf.write_text("/Linux\n    protocol: linux\n")
+            window = self.make_window(tmp)
+            with mock.patch.object(limine_editor, "discover_configs", return_value=([], True)), \
+                 mock.patch.object(limine_editor, "elevated", return_value={
+                     "paths": [str(conf)],
+                     "document": {"path": str(conf.resolve()), "source": conf.read_text()},
+                 }) as elevate:
+                window.load_system()
+            elevate.assert_called_once_with("discover")
+            self.assertEqual(window.path, conf.resolve())
 
     def test_restore_backup_loads_draft_against_disk_baseline(self):
         import tempfile

@@ -15,7 +15,7 @@ from limine_config import (Config, __version__, apply_swatch as apply_swatch_val
                            detect_kernels, helper_path, parse_color, parse_entry,
                            render_entry, secure_boot_enabled)
 from i18n import set_language, tr
-from storage import backups_for, digest, read, store
+from storage import backups_for, digest, discover_configs, read, store
 
 BASE = Path(__file__).resolve().parent
 HELPER = helper_path(__file__)
@@ -96,31 +96,16 @@ QWidget:focus { border-color: #68dfcc; }
 """
 
 
-def preferred_files():
-    roots = (Path("/boot"), Path("/boot/efi"), Path("/efi"))
-    files = [Path("/limine.conf"), Path("/limine/limine.conf")]
-    for root in roots:
-        files.extend((root / "limine.conf", root / "limine/limine.conf",
-                      root / "EFI/BOOT/limine.conf", root / "EFI/limine/limine.conf"))
-    found = []
-    for path in files:
-        try:
-            if path.is_file():
-                found.append(str(path))
-        except OSError:
-            # The boot partition is often mounted without user read access;
-            # an unreadable candidate counts as not found, never as a crash.
-            continue
-    return found
-
-
-def elevated(operation, path, request=None):
+def elevated(operation, path=None, request=None):
     if not HELPER.is_file():
         raise ValueError(tr("Instala el paquete de Limine Editor para editar archivos protegidos."))
     # storage.py carries a #!/usr/bin/python3 -I shebang, so pkexec runs it
     # directly and matches the es.limine.editor.manage Polkit action.
+    command = ["/usr/bin/pkexec", str(HELPER), operation]
+    if path is not None:
+        command.append(str(path))
     result = subprocess.run(
-        ["/usr/bin/pkexec", str(HELPER), operation, str(path)],
+        command,
         input=json.dumps(request), encoding="utf-8", capture_output=True, check=False,
     )
     if not result.stdout:
@@ -1301,12 +1286,31 @@ class Window(W.QMainWindow):
         if filename:
             self.load(filename)
 
-    def discover(self):
-        choices = preferred_files()
+    def discover(self, startup=False):
+        choices, restricted = discover_configs()
+        if restricted:
+            try:
+                result = elevated("discover")
+                document = result.get("document")
+                if document is not None:
+                    if self.discard():
+                        self.set_document(document["source"], Path(document["path"]))
+                    return
+                choices = result["paths"]
+            except (OSError, ValueError) as error:
+                self.status.setText(tr(str(error)))
+                if not choices:
+                    return
         if not choices:
-            W.QMessageBox.information(self, tr("Buscar configuración"),
-                tr("No se encontraron archivos en las rutas habituales. Selecciona el archivo manualmente."))
-            self.open_file()
+            message = tr("No se encontraron archivos en las rutas habituales. Selecciona el archivo manualmente.")
+            if startup:
+                self.status.setText(message)
+            else:
+                W.QMessageBox.information(self, tr("Buscar configuración"), message)
+                self.open_file()
+            return
+        if len(choices) == 1:
+            self.load(choices[0])
             return
         filename, accepted = W.QInputDialog.getItem(self, tr("Configuraciones encontradas"),
             tr("Elige la configuración que usa tu instalación"), choices, editable=False)
@@ -1323,8 +1327,9 @@ class Window(W.QMainWindow):
             self.error(error)
 
     def _read(self, filename):
-        path = Path(filename).absolute().resolve(strict=True)
+        path = Path(filename).absolute()
         try:
+            path = path.resolve(strict=True)
             return read(path)[0].decode("utf-8"), path
         except PermissionError:
             return elevated("read", path), path
@@ -1338,21 +1343,19 @@ class Window(W.QMainWindow):
         shows in the status bar.
         """
         remembered = self.settings.value("last_config", "", type=str)
-        choices = preferred_files()
-        candidates = ([remembered] if remembered else []) + [
-            choice for choice in choices if choice != remembered]
-        failure = None
-        for candidate in candidates[:2]:
+        if remembered:
             try:
-                source, path = self._read(candidate)
+                source, path = self._read(remembered)
+            except (FileNotFoundError, NotADirectoryError):
+                pass
             except (OSError, ValueError) as error:
-                failure = (candidate, error)
-                continue
-            self.set_document(source, path)
-            return
-        if failure:
-            self.status.setText(tr("No se pudo leer {path}: {error}").format(
-                path=failure[0], error=tr(str(failure[1]))))
+                self.status.setText(tr("No se pudo leer {path}: {error}").format(
+                    path=remembered, error=tr(str(error))))
+                return
+            else:
+                self.set_document(source, path)
+                return
+        self.discover(startup=True)
 
     def show_backups(self):
         if self.path is None:
