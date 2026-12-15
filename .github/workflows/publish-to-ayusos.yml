@@ -1,0 +1,30 @@
+name: Publicar Limine Editor en AyusOS
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Solicitar la publicación firmada a AyusOS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.AYUSOS_PACMAN_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Se esperaba una etiqueta estable con formato vX.Y.Z."
+              exit 1
+          fi
+          if [[ -z "$GH_TOKEN" ]]; then
+              echo "::error::Configura AYUSOS_PACMAN_DISPATCH_TOKEN para iniciar el flujo de AyusOS."
+              exit 1
+          fi
+          gh workflow run pacman.yml --repo julioayusoalende-hue/AyusOS-Rolling --ref main
