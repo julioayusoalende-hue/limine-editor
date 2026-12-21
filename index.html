@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Repositorio pacman de Limine Editor</title></head>
+<body>
+<h1>Repositorio pacman de Limine Editor</h1>
+<p>Importa la clave de firma:</p>
+<pre>
+curl -O https://julioayusoalende-hue.github.io/limine-editor/limine-editor.gpg
+sudo pacman-key --add limine-editor.gpg
+sudo pacman-key --lsign-key D4D8ED3DE63E1B611D283270F29216818C33A351
+</pre>
+<p>Añade el repositorio a <code>/etc/pacman.conf</code>:</p>
+<pre>
+[limine-editor]
+SigLevel = Required
+Server = https://julioayusoalende-hue.github.io/limine-editor/$arch
+</pre>
+<p>Después: <code>sudo pacman -Syu limine-editor</code></p>
+</body>
+</html>
