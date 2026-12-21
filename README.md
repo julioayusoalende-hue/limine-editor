@@ -27,6 +27,8 @@ de AyusOS Rolling.
   kernels, imágenes UKI y snapshots detectados en la partición de arranque,
   con su initramfs y microcódigo. **Detectar otros sistemas** ofrece los
   cargadores registrados en UEFI que tienen una ruta en una partición GPT.
+  También incluye otras instalaciones que usan Limine (por ejemplo, CachyOS),
+  excluyendo el cargador del arranque actual y sus registros duplicados.
   Elige cuáles añadir y revisa los cambios antes de guardarlos.
 - **Configuración** permite editar el texto, incluidas las macros, directivas
   adicionales y cabeceras de submenús.
@@ -74,7 +76,7 @@ comprueba la firma y el archivo e instálalo con pacman:
 gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
 gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
-sudo pacman -U ./limine-editor-0.1.11-1-any.pkg.tar.zst
+sudo pacman -U ./limine-editor-0.1.12-1-any.pkg.tar.zst
 ```
 
 La clave de firma de las releases es `Limine Editor <epdc@msn.com>`, huella
@@ -108,7 +110,7 @@ de Arch y ejecuta el script como usuario normal:
 ```sh
 sudo pacman -S --needed base-devel
 ./packaging/build.sh arch
-sudo pacman -U ./dist/limine-editor-0.1.11-1-any.pkg.tar.zst
+sudo pacman -U ./dist/limine-editor-0.1.12-1-any.pkg.tar.zst
 ```
 
 Abre Limine Editor desde el menú de aplicaciones o con `limine-editor`.
@@ -132,8 +134,8 @@ comprueba la firma y el archivo y ejecútalo:
 gpg --keyserver keyserver.ubuntu.com --recv-keys F29216818C33A351
 gpg --verify SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS
-chmod +x ./limine-editor-0.1.11-x86_64.AppImage
-./limine-editor-0.1.11-x86_64.AppImage
+chmod +x ./limine-editor-0.1.12-x86_64.AppImage
+./limine-editor-0.1.12-x86_64.AppImage
 ```
 
 La AppImage lleva Python, PyQt5 y Qt dentro, así que funciona en la mayoría
@@ -162,7 +164,7 @@ Para incluir la aplicación por defecto en AyusOS Rolling, incorpora
 `limine-editor` al repositorio de AyusOS mediante su canal habitual de firma y
 añade el nombre del paquete a la lista de paquetes del perfil de la ISO.
 
-Una etiqueta como `v0.1.11` que coincida con la versión de `packaging/PKGBUILD`
+Una etiqueta como `v0.1.12` que coincida con la versión de `packaging/PKGBUILD`
 activa la publicación del paquete Arch y de la AppImage, con su suma SHA-256
 firmada, en GitHub Releases. La versión vive en cinco sitios que hay que subir
 juntos: `packaging/build.sh`, `packaging/PKGBUILD`, `packaging/limine-editor.spec`,

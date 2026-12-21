@@ -243,7 +243,7 @@ def parse_efi_boot_option(data):
     if any(part in (".", "..") for part in path.split("/")):
         return None
     folders = path.casefold().split("/")
-    if folders[1] == "boot" or re.search(r"limine|shell|fwupd|memtest|mm(?:x64|aa64|ia32)\.efi",
+    if folders[1] == "boot" or re.search(r"shell|fwupd|memtest|mm(?:x64|aa64|ia32)\.efi",
                                          folders[-1], re.I):
         return None
     return {"title": title, "path": f"guid({guid}):/{path}"}
@@ -261,6 +261,17 @@ def discover_efi_systems(root=Path("/sys/firmware/efi/efivars")):
     except FileNotFoundError:
         current = b""
     current_number = f"{int.from_bytes(current[4:6], 'little'):04X}" if len(current) == 6 else ""
+    # BootCurrent identifies the loader in use, regardless of its filename.
+    # Other installations may use Limine too, even at the same path on another ESP.
+    current_destination = None
+    if current_number:
+        try:
+            option = parse_efi_boot_option(
+                (root / f"Boot{current_number}-{EFI_GLOBAL_GUID}").read_bytes())
+        except FileNotFoundError:
+            option = None
+        if option:
+            current_destination = option["path"].casefold()
     results = {}
     for variable in variables:
         match = re.fullmatch(rf"Boot([0-9A-Fa-f]{{4}})-{EFI_GLOBAL_GUID}", variable.name)
@@ -270,7 +281,7 @@ def discover_efi_systems(root=Path("/sys/firmware/efi/efivars")):
             option = parse_efi_boot_option(variable.read_bytes())
         except FileNotFoundError:
             continue
-        if option:
+        if option and option["path"].casefold() != current_destination:
             results.setdefault(option["path"].casefold(), option)
     return list(results.values())
 
